@@ -1,0 +1,37 @@
+name: Linux Bolt test release
+on:
+  push:
+    branches: [test-release-2.2.3]
+permissions:
+  contents: write
+  issues: write
+jobs:
+  test-release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 930dd0aa6d8c96ec77a6ed35c89c002f4e61c53c
+          persist-credentials: false
+      - name: Test HID support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-hid python3-pytest
+          /usr/bin/python3 -m pytest tests/test_hidpp.py
+      - name: Build and verify packages
+        run: |
+          bash scripts/build_linux_packages.sh 2.2.3
+          for package in dist/*.deb; do
+            dpkg-deb -f "$package" Depends | grep -w python3-hid
+            dpkg-deb --contents "$package" >/dev/null
+          done
+      - name: Publish GitHub-only prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v2.2.3 dist/*.deb dist/*.tar.gz --target 930dd0aa6d8c96ec77a6ed35c89c002f4e61c53c --prerelease --title "Lunifier 2.2.3 – Linux Bolt test release" --notes "Fix Linux HIDAPI backend preference, Debian dependencies and receiver diagnostics. Bolt hardware validation pending. Linux test assets only; no store publication."
+      - name: Invite issue reporter to test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue comment 1 --body "Thanks for the detailed investigation and proposed fix. The [2.2.3 test release](https://github.com/silviuk/Lunifier/releases/tag/v2.2.3) prioritizes hidraw on Linux, adds the missing Debian dependency and improves diagnostics. I currently do not have a multi-channel Bolt mouse to test with. If you are interested, could you validate detection and switching across all three channels on your MX Master 4 and Pebble Keys 2 K380s, and share any relevant logs if it fails? The next major version is planned to introduce modular backends for additional protocols and manufacturers. I will keep this issue open pending hardware validation and defer store distribution."
