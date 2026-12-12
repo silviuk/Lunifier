@@ -8,7 +8,7 @@ LINUX_SRC_DIR="$ROOT_DIR/src/linux/lunifier-adwaita"
 
 mkdir -p "$DIST_DIR"
 
-VERSION="${1:-2.2.2}"
+VERSION="${1:-2.2.3}"
 TARGET_EDITION="${2:-all}" # "standard", "nobtsync", or "all"
 
 build_edition() {
@@ -58,7 +58,7 @@ Version: $VERSION
 Section: utils
 Priority: optional
 Architecture: all
-Depends: python3, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libadwaita-1-0
+Depends: python3, python3-hid, python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, libadwaita-1-0
 Recommends: $RECOMMENDS
 EOF
     if [ -n "$CONFLICTS_BLOCK" ]; then

@@ -604,3 +604,31 @@ def test_border_overlay_manager():
     mgr.close()
 
 
+
+
+@pytest.mark.parametrize("platform,available,expected,attempts", [
+    ("linux", {"hidraw", "hid"}, "hidraw", ["hidraw"]),
+    ("linux", {"hid"}, "hid", ["hidraw", "hid"]),
+    ("linux", set(), None, ["hidraw", "hid"]),
+    ("win32", {"hidraw", "hid"}, "hid", ["hid"]),
+])
+def test_load_hid_backend(monkeypatch, platform, available, expected, attempts):
+    import importlib
+    import sys
+    from types import SimpleNamespace
+    from lunifier import hidpp
+
+    calls = []
+    modules = {name: SimpleNamespace(enumerate=lambda: [], device=lambda: None)
+               for name in available}
+
+    def fake_import(name):
+        calls.append(name)
+        if name not in modules:
+            raise ImportError(name)
+        return modules[name]
+
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+    assert hidpp._load_hid_backend() is modules.get(expected)
+    assert calls == attempts

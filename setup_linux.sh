@@ -40,6 +40,15 @@ python3 -c "import gi; gi.require_version('Gtk', '4.0'); gi.require_version('Adw
     fi
 }
 
+# Ensure the system Python HIDAPI binding is available.
+if ! /usr/bin/python3 -c 'import importlib.util; assert importlib.util.find_spec("hidraw") or importlib.util.find_spec("hid")' 2>/dev/null; then
+    if command -v sudo >/dev/null 2>&1; then
+        sudo apt update && sudo apt install -y python3-hid
+    else
+        echo "Install python3-hid using your package manager."
+    fi
+fi
+
 # 4. Install Desktop Entry, Panel and System Icons for current user
 echo "[4/5] Installing Scalable Vector Icons & Desktop Entry..."
 APPS_DIR="$HOME/.local/share/applications"

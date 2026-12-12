@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.3] - 2026-12-12
+
+- Linux: prefer the hidraw HIDAPI binding, retain the existing fallback, and report missing bindings and receiver interfaces (issue #1).
+- Add the missing Debian HIDAPI dependency for both editions.
+- Bolt hardware validation remains pending; no protocol or architecture changes.
+
 ## [2.2.0] - 2026-09-24
 
 ### Fixed & Improved (Windows & Linux)

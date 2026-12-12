@@ -18,10 +18,26 @@ from concurrent.futures import ThreadPoolExecutor
 
 from lunifier.logger import log
 
-try:
-    import hid
-except ImportError:
-    hid = None
+def _load_hid_backend():
+    """Prefer Linux hidraw while preserving the existing HIDAPI fallback."""
+    import importlib
+
+    candidates = ("hidraw", "hid") if sys.platform.startswith("linux") else ("hid",)
+    for name in candidates:
+        try:
+            module = importlib.import_module(name)
+            if not all(callable(getattr(module, attr, None)) for attr in ("enumerate", "device")):
+                log("HID++", f"Incompatible HIDAPI module: {name}")
+                continue
+            log("HID++", f"Loaded HIDAPI module: {name}")
+            return module
+        except (ImportError, OSError) as exc:
+            log("HID++", f"Cannot load {name}: {exc}")
+    log("HID++", "No compatible HIDAPI module found; direct enumeration unavailable")
+    return None
+
+
+hid = _load_hid_backend()
 
 LOGITECH_VID = 0x046D
 FEATURE_ROOT = 0x0000
@@ -249,6 +265,15 @@ class HIDPPMaster:
                             elif u == 0x0002 or ("col02" in path_str and "col03" not in path_str):
                                 receivers_col02[pid] = path
                         continue
+
+                if sys.platform.startswith("linux"):
+                    receiver_pids = {d.get("product_id") for d in raw_devices
+                                     if d.get("product_id") in ALL_RECEIVER_PIDS}
+                    for pid in sorted(receiver_pids - receivers_col02.keys()):
+                        log("HID++", f"Receiver {pid:#06x} found but no compatible HID++ long-report interface; check hidraw backend and permissions")
+                    if any(d.get("path") and not os.fsdecode(d["path"]).startswith("/dev/hidraw")
+                           for d in raw_devices):
+                        log("HID++", "HIDAPI returned non-hidraw paths; Linux hidraw backend is recommended")
 
                 # Query paired devices on receivers
                 for pid, long_path in receivers_col02.items():
