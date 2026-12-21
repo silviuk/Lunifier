@@ -11,10 +11,10 @@ interface IProvider
     Task<string> Send(int channel);
 }
 
-sealed class Logitech(HidppEngine engine, TransportType? filter) : IProvider
+sealed class Logitech(HidppEngine engine, TransportType? filter,bool receivers=false) : IProvider
 {
     private LogitechDevice[] Scan() => engine.ScanDevices(forceRescan:true)
-        .Where(d => d.Vid == HidppEngine.LogitechVid && (filter == null || d.Transport == filter)
+        .Where(d => d.Vid == HidppEngine.LogitechVid && (receivers ? d.IsReceiver : filter == null || d.Transport == filter)
                     && d.Transport != TransportType.GenericHid).ToArray();
 
     public bool AllSent { get; private set; }

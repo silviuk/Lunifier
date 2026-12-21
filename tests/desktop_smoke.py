@@ -85,5 +85,25 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector, patch.object(w.backe
     while w.busy:
         GLib.MainContext.default().iteration(True)
     assert not w.enabled.get_active()
+import json
+from pathlib import Path
+legacy = Path(config.name) / "lunifier/config.json"
+legacy.parent.mkdir(exist_ok=True)
+legacy.write_text(json.dumps({"my_channel":2, "hold_delay_ms":225, "cooldown_ms":700,
+    "monitor_configs":{"0":{"enabled":True,"edges":{"right":3}}, "1":{"enabled":False,"edges":{"left":1}}},
+    "knock_enabled":True,"border_active_zone_pct":80,"bt_rfcomm_port":8,"sync_clipboard":True}))
+w.import_layout()
+assert w.maps["1"]["enabled"] is False
+assert w.delay.get_value()==225 and w.cooldown.get_value()==700 and w.span.get_value()==80
+assert w.knock.get_active() and w.port.get_value()==8 and not w.share
+assert w.edges[1].get_selected()==3 and not w.enabled.get_active()
+w.preview_edges()
+w.use_display.set_active(False)
+assert not w.enabled.get_sensitive()
+w.login.set_active(True)
+startup = Path(config.name)/"autostart/lunifier3-preview.desktop"
+assert "lunifier.desk" in startup.read_text()
+w.login.set_active(False)
+assert not startup.exists()
 w.close()
 print("GNOME theme, state and provider checks passed")

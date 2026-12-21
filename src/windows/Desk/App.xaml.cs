@@ -11,9 +11,15 @@ namespace Desk;
 public partial class App : Application
 {
     private Window? window;
+    EventWaitHandle? wake;
+    RegisteredWaitHandle? listener;
     public App() => InitializeComponent();
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        if(!PanelView.Testing) {
+            wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Lunifier3Preview.Show",out bool first);
+            if(!first){wake.Set();wake.Dispose();Exit();return;}
+        }
         window = new Window { Title = "Lunifier 3 · Preview", SystemBackdrop = new MicaBackdrop() };
         window.AppWindow.Resize(new Windows.Graphics.SizeInt32(750,850));
         var view = new PanelView();
@@ -23,8 +29,14 @@ public partial class App : Application
             catch (Exception ex) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Environment.Exit(1); }
         };
         if(!PanelView.Testing) view.Attach(window);
-        window.Closed += (_,_) => view.Close();
+        window.Closed += (_,_) => {listener?.Unregister(null);wake?.Dispose();view.Close();};
         window.Activate();
+        if(wake!=null) {
+            view.OnStart(window);
+            listener=ThreadPool.RegisterWaitForSingleObject(wake,(_,_)=>window.DispatcherQueue.TryEnqueue(()=>{
+                window.AppWindow.Show();window.Activate();
+            }),null,Timeout.Infinite,false);
+        }
     }
 }
 
@@ -34,10 +46,10 @@ sealed partial class PanelView
     readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
     readonly TextBlock status = Label("Choose a connection and find your devices.");
     readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
-    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1","Monitor input · primary display (DDC/CI)"]);
+    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1","Monitor input · primary display (DDC/CI)","Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
-    readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=150, Maximum=1500, StepFrequency=50,Value=350 };
+    readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=50, Maximum=1500, StepFrequency=25,Value=350 };
     readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
     readonly ToggleSwitch repeat = new() { Header="Rearm after the pointer returns" };
     (string Edge, int X, int Y)? parked;
@@ -51,6 +63,14 @@ sealed partial class PanelView
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         if(!DisplayInput.Supports("vcp(60(0f 11 12))",2) || DisplayInput.Supports("vcp(60(0f 11))",3) || DisplayInput.Supports("160(11)",2)) throw new Exception();
+        var imported=new AppConfig { MyChannel=2,HoldDelayMs=225,KnockEnabled=true,BorderActiveZonePct=80 };
+        imported.SetMonitorConfig("0",true,new() {["right"]=3});
+        imported.SetMonitorConfig("1",false,new() {["left"]=1});
+        Restore(imported,true);Update();
+        if(!knock.IsOn || span.Value!=80 || delay.Value!=225 || edges["right"].SelectedIndex!=3 ||
+            maps["1"].Enabled || !enabled.IsEnabled || copy.IsOn)throw new Exception("Layout import");
+        useDisplay.IsOn=false;
+        if(enabled.IsEnabled)throw new Exception("Disabled monitor");
         var reply=new byte[20];
         reply[0]=17; reply[1]=2; reply[3]=13; reply[4]=8;
         if(!HidppEngine.Matches(reply,20,2) || HidppEngine.Matches(reply,20,1) || HidppEngine.Matches(reply,4,2)) throw new Exception();
@@ -83,7 +103,7 @@ sealed partial class PanelView
         if(!channels.All(b=>b.IsEnabled) || enabled.IsEnabled || (string)channels[1].Content!="HDMI 1")throw new Exception();
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider,string Peer="",int Remote=1);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=false);
 
     static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
@@ -119,6 +139,7 @@ sealed partial class PanelView
         body.Children.Add(scan);
         Heading("Screen edges",21);
         body.Children.Add(home);
+        SetupAdvanced();
         var layout=new Grid {ColumnSpacing=10,RowSpacing=10};
         for(int i=0;i<2;i++){layout.ColumnDefinitions.Add(new()); layout.RowDefinitions.Add(new(){Height=GridLength.Auto});}
         foreach(var edge in new[]{"Left","Right","Top","Bottom"}) {
@@ -127,20 +148,29 @@ sealed partial class PanelView
             layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
         }
         body.Children.Add(layout);
+        body.Children.Add(ActionButton("Preview active edges",PreviewEdges));
         body.Children.Add(delay);
+        body.Children.Add(span);
+        body.Children.Add(cooldown);
+        body.Children.Add(knock);
+        body.Children.Add(knockTime);
         body.Children.Add(enabled);
         body.Children.Add(repeat);
-        body.Children.Add(Label("Use the middle of an edge on your primary screen. With rearming off, this works once."));
-        AddLink();
+        body.Children.Add(Label("Choose an edge on each display. With rearming off, this works once."));
+        if(!NoSync)AddLink();
         Heading("Appearance",21);
         body.Children.Add(theme);
+        Diagnostics();
         try {
             if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
-                delay.Value=Math.Clamp(p.Delay,150,1500);ip.Text=p.Address??"";
+                delay.Value=Math.Clamp(p.Delay,50,1500);ip.Text=p.Address??"";
                 provider.SelectedIndex=Math.Clamp(p.Provider,0,5);
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
+                if(p.Layout!=null)Restore(p.Layout,false);
+                resume.IsOn=p.Resume;
+                repeat.IsOn=p.Repeat;
             }
         } catch {status.Text="Couldn’t load the preview settings.";}
         foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
@@ -148,47 +178,56 @@ sealed partial class PanelView
         ip.TextChanged+=(_,_)=>Update();
         delay.ValueChanged+=(_,_)=>Update();
         enabled.Toggled+=(_,_)=>{if(!enabled.IsOn)parked=null;Update();};
-        repeat.Toggled+=(_,_)=>{if(!repeat.IsOn)enabled.IsOn=false;};
+        repeat.Toggled+=(_,_)=>{if(!repeat.IsOn)enabled.IsOn=false;Update();};
+        Listen();
         Update();
     }
+    bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 6 or 7;
+    static bool NoSync=>Environment.GetCommandLineArgs().Any(a=>a is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
     IProvider Backend() => provider.SelectedIndex switch {
+        6=>new Logitech(engine,TransportType.Bluetooth),7=>new Logitech(engine,TransportType.Unifying,true),
         1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),
         3=>new Huawei(),4=>new Tesmart(ip.Text),5=>new DisplayInput(),_=>new Logitech(engine,null)
     };
     void Save() {
+        if(loading)return;
         Root.RequestedTheme=(ElementTheme)theme.SelectedIndex;
         if(Testing)return;
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex,address.Text,remote.SelectedIndex)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex,address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn)));
         } catch {status.Text="Couldn’t save your layout.";}
     }
     public void Stop() { detector?.Stop(); detector=null; }
     void Update() {
+        if(loading || closed)return;
         Stop();
-        if(closed)return;
+        Capture();
+        knockTime.IsEnabled=knock.IsOn;
+        AppLogger.SetLogLevel(level.SelectedIndex switch {1=>"debug",2=>"none",_=>"normal"});
         Save();
         RefreshLink();
         provider.IsEnabled=ip.IsEnabled=!busy;
         bool kvm=provider.SelectedIndex==4;
         ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
         for(int i=0;i<3;i++) {
-            bool here=i==home.SelectedIndex && provider.SelectedIndex<4;
+            bool here=i==home.SelectedIndex && IsLogitech;
             channels[i].Content=provider.SelectedIndex==5 ? DisplayInput.Names[i] : here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
             channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3 && (!kvm || Tesmart.Valid(ip.Text));
         }
-        var config=new AppConfig { MyChannel=home.SelectedIndex+1, TriggerEdge="", HoldDelayMs=(int)delay.Value };
-        config.EdgeChannels=edges.ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex==0?(int?)null:x.Value.SelectedIndex);
-        enabled.IsEnabled=provider.SelectedIndex<3 && config.EdgeChannels.Values.Any(v=>v!=null) && !config.EdgeChannels.Values.Contains(config.MyChannel);
+        var config=Snapshot();
+        var active=monitors.Select(m=>config.GetMonitorConfig(m.Id)).Where(m=>m.Enabled)
+            .SelectMany(m=>m.Edges.Values).Where(v=>v.HasValue).ToArray();
+        enabled.IsEnabled=IsLogitech && active.Length>0 && !active.Contains(config.MyChannel);
         repeat.IsEnabled=enabled.IsEnabled && !busy;
         if(!enabled.IsEnabled) enabled.IsOn=false;
         if(!enabled.IsOn || busy)return;
-        config.SetMonitorConfig("0",true,config.EdgeChannels);
+
         var current=new EdgeDetector(config);
         if(parked is {} pos) current.NotifySwitchedOut(pos.Edge,pos.X,pos.Y);
-        current.OnTriggerCallback=(edge,x,y,ratio,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) {
+        current.OnTriggerCallback=(edge,x,y,ratio,mid,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
+            if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is int target) {
                 if(repeat.IsOn) parked=(edge,x,y);
                 await Switch(target,false,edge,ratio);
             }

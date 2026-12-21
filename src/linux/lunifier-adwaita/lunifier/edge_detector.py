@@ -76,6 +76,7 @@ class ScreenEdgeDetector:
         self.monitor_configs = monitor_configs or {}
         self.on_trigger_callback = on_trigger_callback
 
+        self._wait_for_exit = False
         self._running = False
         self._thread: Optional[threading.Thread] = None
         self._current_edge: Optional[str] = None
@@ -406,6 +407,11 @@ class ScreenEdgeDetector:
 
                 trigger_info = self._get_triggered_edge_info(x, y)
 
+                if not trigger_info:
+                    self._wait_for_exit = False
+                if self._wait_for_exit:
+                    time.sleep(0.015)
+                    continue
                 if trigger_info:
                     edge, ratio, mid, ch = trigger_info
                     key = f"{mid}_{edge}"
@@ -440,7 +446,7 @@ class ScreenEdgeDetector:
                                         self._last_knock_time = now
                                         self._hold_start_time = None
                                         self._current_edge = None
-                                        time.sleep(0.15)
+                                        self._wait_for_exit = True
                                 else:
                                     log("EdgeDetector", f"Edge '{edge}' on Monitor {mid} triggered -> Channel {ch}")
                                     self._last_trigger_time = now

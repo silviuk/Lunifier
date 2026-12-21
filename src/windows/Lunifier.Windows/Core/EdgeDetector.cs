@@ -43,6 +43,7 @@ namespace Lunifier.Windows.Core
         private List<MonitorInfo> _monitors = new();
         private (int Left, int Top, int Right, int Bottom) _screenBounds;
 
+        private bool waitForExit;
         private string? _lastKnockEdge;
         private double _lastKnockTime;
 
@@ -359,6 +360,8 @@ namespace Lunifier.Windows.Core
 
                     var triggerInfo = GetTriggeredEdgeInfo(x, y);
 
+                    if (!triggerInfo.HasValue) waitForExit=false;
+                    if (waitForExit) { Thread.Sleep(15); continue; }
                     if (triggerInfo.HasValue)
                     {
                         var (edge, ratio, mid, ch) = triggerInfo.Value;
@@ -409,7 +412,7 @@ namespace Lunifier.Windows.Core
                                             _lastKnockTime = now;
                                             _holdStartTime = null;
                                             _currentEdge = null;
-                                            Thread.Sleep(150);
+                                            waitForExit=true;
                                         }
                                     }
                                     else

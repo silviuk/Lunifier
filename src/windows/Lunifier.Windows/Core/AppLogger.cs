@@ -17,7 +17,7 @@ namespace Lunifier.Windows.Core
 
         private static readonly string LogFilePath = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "Lunifier",
+            AppDomain.CurrentDomain.FriendlyName.StartsWith("Lunifier3") ? "Lunifier3" : "Lunifier",
             "lunifier.log"
         );
 

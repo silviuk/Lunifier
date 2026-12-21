@@ -1,5 +1,6 @@
 """Lunifier 3 preview. Start with python3 -m lunifier.desk."""
 import json
+import sys
 import os
 from pathlib import Path
 import threading
@@ -21,9 +22,13 @@ PATH = Path(GLib.get_user_config_dir()) / "lunifier3" / "desk.json"
 EDGES = ("Left", "Right", "Top", "Bottom")
 
 
-class Desk(Adw.ApplicationWindow):
+from .advanced import Advanced
+
+
+class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
         super().__init__(application=app, title="Lunifier 3", default_width=690, default_height=760)
+        self.loading = True
         self.backends = providers()
         self.detector = None
         self.busy = False
@@ -64,7 +69,7 @@ class Desk(Adw.ApplicationWindow):
         hardware = Adw.PreferencesGroup(title="Devices")
         page.add(hardware)
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
-                                    "Unifying", "Huawei WYN · discovery only", "TESmart 8×1", "Monitor input · ddcutil display 1"])
+                                    "Unifying", "Huawei WYN · discovery only", "TESmart 8×1", "Monitor input · ddcutil display 1", "Bluetooth only", "USB receivers only", "Solaar"])
         self.ip = Adw.EntryRow(title="KVM address · unencrypted TCP 5000")
         self.ip.set_text(str(cfg.get("ip", "")))
         hardware.add(self.ip)
@@ -75,13 +80,16 @@ class Desk(Adw.ApplicationWindow):
         page.add(edges)
         channels = ["Channel 1", "Channel 2", "Channel 3"]
         self.home = combo(edges, "This computer", channels)
+        self.setup_layout(edges,combo,cfg)
         self.edges = [combo(edges, name, ["Off"] + channels) for name in EDGES]
-        self.delay = combo(edges, "Edge delay", ["350 ms", "150 ms", "600 ms", "1 second"])
+        self.timing(edges,cfg)
         self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
         edges.add(self.enabled)
         self.parked = None
         self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
         edges.add(self.repeat)
+        self.repeat.set_active(cfg.get("repeat") is True)
+        self.repeat.connect("notify::active",self.update)
         self.repeat.connect("notify::active", lambda row, *_: None if row.get_active() else self.enabled.set_active(False))
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
@@ -89,6 +97,8 @@ class Desk(Adw.ApplicationWindow):
         handoff = Adw.PreferencesGroup(title="Bluetooth handoff",
             description="Pair in Bluetooth settings first. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
         page.add(handoff)
+        self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
+        handoff.set_visible(not self.no_sync)
         self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
         self.address.set_text(str(cfg.get("peer", "")))
         local = Adw.ActionRow(title="Show this computer’s Bluetooth address", activatable=True)
@@ -103,10 +113,12 @@ class Desk(Adw.ApplicationWindow):
         self.remote = combo(handoff, "Other computer", channels)
         if "Other computer" not in cfg:
             self.remote.set_selected(1)
-        self.link = Adw.SwitchRow(title="Align cursor over Bluetooth")
+        self.port = self.spin(handoff,cfg,"bt_rfcomm_port","Bluetooth port",1,30,1,5)
+        self.link = Adw.SwitchRow(title="Connect over Bluetooth")
         self.copy = Adw.SwitchRow(title="Share plain text after switching",
             subtitle="This can include passwords. Use only with a trusted computer. Resets on exit.")
         handoff.add(self.link)
+        self.align=self.toggle(handoff,cfg,"sync_cursor_position","Move pointer on arrival",True)
         handoff.add(self.copy)
         self.link.connect("notify::active", self.update)
         self.address.connect("changed", self.update)
@@ -120,12 +132,19 @@ class Desk(Adw.ApplicationWindow):
         hide = Adw.ActionRow(title="Hide in system tray", activatable=True)
         hide.connect("activated", self.hide_tray)
         appearance.add(hide)
-        self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.delay]
+        self.diagnostics(page,combo,cfg)
+        self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
         for c in self.settings:
             c.connect("notify::selected", self.update)
         self.ip.connect("changed", self.update)
         self.enabled.connect("notify::active", self.update)
-        self.update()
+        if self.maps:
+            self.draw_layout()
+        else:
+            self.loading = False
+            self.update()
+        if self.resume.get_active() and self.enabled.get_sensitive():
+            self.enabled.set_active(True)
 
     def hide_tray(self, *_):
         if self.tray.registered:
@@ -162,12 +181,12 @@ class Desk(Adw.ApplicationWindow):
     def refresh_link(self, x11, mode, here):
         mac = self.address.get_text()
         other = self.remote.get_selected() + 1
-        valid = x11 and mode < 3 and valid_peer(mac) and here != other
+        valid = not self.no_sync and x11 and mode in (0,1,2,6,7,8) and valid_peer(mac) and here != other
         self.link.set_sensitive(valid)
         if not valid:
             self.link.set_active(False)
         active = valid and self.link.get_active()
-        for row in (self.address, self.remote, self.home):
+        for row in (self.address, self.remote, self.home, self.port):
             row.set_sensitive(not active)
         self.copy.set_sensitive(active)
         if not active:
@@ -180,7 +199,7 @@ class Desk(Adw.ApplicationWindow):
         tracker = ScreenEdgeDetector(monitor_configs={"0": {"enabled": False, "edges": {}}})
         tracker.start()
         self.tracker = tracker
-        peer = PairedLink("Lunifier", mac)
+        peer = PairedLink(self.host.get_text(), mac, int(self.port.get_value()))
         self.peer = peer
         peer.movement = lambda: tracker.last_movement
         peer.on_switch_received = lambda *a: GLib.idle_add(self.receive, peer, *a)
@@ -198,7 +217,7 @@ class Desk(Adw.ApplicationWindow):
         side = entry(edge, ratio)
         if not side:
             return False
-        if side != "manual":
+        if side != "manual" and self.align.get_active():
             self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
@@ -230,6 +249,7 @@ class Desk(Adw.ApplicationWindow):
 
     def close_desk(self, *_):
         self.closed = True
+        self.shutdown_advanced()
         self.disconnect_peer()
         if self.shortcuts:
             self.shortcuts.close()
@@ -237,7 +257,7 @@ class Desk(Adw.ApplicationWindow):
             self.detector.stop()
 
     def update(self, *_):
-        if self.closed:
+        if self.closed or self.loading:
             return
         if self.detector:
             self.detector.stop()
@@ -249,13 +269,14 @@ class Desk(Adw.ApplicationWindow):
         self.ip.set_visible(mode == 4)
         for n, row in enumerate(self.rows, 1):
             row.set_title(DisplayInput.names[n-1] if mode == 5 else f"Channel {n}")
-            row.set_subtitle("This computer" if n == here and mode < 4 else "Switch")
-            row.set_sensitive((n != here or mode >= 4) and mode != 3 and not self.busy and
+            row.set_subtitle("This computer" if n == here and mode not in (4,5) else "Switch")
+            row.set_sensitive((n != here or mode in (4,5)) and mode != 3 and not self.busy and
                               (mode != 4 or private_ip(self.ip.get_text())))
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
         cfg = {c.get_title(): c.get_selected() for c in self.settings}
+        layouts = self.capture_layout(cfg)
         cfg["peer"] = self.address.get_text()
         cfg["ip"] = self.ip.get_text()
         try:
@@ -263,25 +284,27 @@ class Desk(Adw.ApplicationWindow):
             PATH.write_text(json.dumps(cfg))
         except OSError:
             self.info.set_title("Couldn’t save your layout.")
-        mapping = {e.get_title().lower(): e.get_selected() for e in self.edges if e.get_selected()}
+        targets = [ch for m in layouts.values() if m["enabled"] for ch in m["edges"].values()]
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
         self.refresh_link(x11, mode, here)
         self.keys.set_sensitive(x11)
         self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
-        allowed = bool(mapping) and mode < 3 and here not in mapping.values() and x11
+        self.preview.set_sensitive(x11)
+        allowed = bool(targets) and mode in (0,1,2,6,7,8) and here not in targets and x11
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
             self.parked = None
-        self.enabled.set_subtitle("Use the middle of a primary screen edge. With rearming off, this works once." if x11
+        self.enabled.set_subtitle("Choose an edge on each display. With rearming off, this works once." if x11
                                   else "Global edges require X11. Use the channel buttons on Wayland.")
         if not allowed:
             self.enabled.set_active(False)
         elif self.enabled.get_active() and not self.busy:
-            detector = ScreenEdgeDetector(active_edges=list(mapping),
-                hold_delay_ms=[350,150,600,1000][self.delay.get_selected()],
-                monitor_configs={"0": {"enabled": True, "edges": mapping}},
-                on_trigger_callback=lambda edge, x, y, ratio, *_: GLib.idle_add(self.trigger, detector, mapping.get(edge), edge, ratio, x, y))
+            detector = ScreenEdgeDetector(active_edges=[], trigger_edge="",
+                hold_delay_ms=int(self.delay.get_value()), cooldown_ms=int(self.cooldown.get_value()),
+                active_zone_pct=int(self.span.get_value()), knock_enabled=self.knock.get_active(),
+                knock_timeout_ms=int(self.timeout.get_value()), monitor_configs=layouts,
+                on_trigger_callback=lambda edge, x, y, ratio, mid, *_: GLib.idle_add(self.trigger, detector, layouts.get(str(mid), {}).get("edges", {}).get(edge), edge, ratio, x, y))
             if self.parked:
                 detector.notify_switched_out(*self.parked)
             self.detector = detector
@@ -346,8 +369,18 @@ class Desk(Adw.ApplicationWindow):
 
 def main():
     app = Adw.Application(application_id="io.github.silviuk.Lunifier.Preview")
-    app.connect("activate", lambda a: (a.get_active_window() or Desk(a)).present())
-    return app.run(None)
+    def activate(a):
+        win = a.get_active_window()
+        if win:
+            win.present()
+            return
+        win = Desk(a)
+        win.present()
+        args = set(sys.argv[1:])
+        if not (args & {"--gui","--show"}) and (win.minimized.get_active() or args & {"--minimized","--daemon","-d"}):
+            GLib.timeout_add(900,win.hide_tray)
+    app.connect("activate",activate)
+    return app.run([sys.argv[0]])
 
 
 if __name__ == "__main__":

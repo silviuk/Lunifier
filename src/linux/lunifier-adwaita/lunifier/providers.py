@@ -86,7 +86,7 @@ class Logitech:
     def devices(self):
         return [d for d in self.engine.scan_devices(force_rescan=True)
                 if d.vid == LOGITECH_VID and d.transport != TransportType.GENERIC_HID
-                and self.transport in (None, d.transport)]
+                and (self.transport in (None, d.transport) or self.transport=="usb" and d.is_receiver)]
 
     @staticmethod
     def ready(d):
@@ -128,7 +128,26 @@ class Logitech:
         return "\n".join(results) or "No matching devices."
 
 
+class Solaar(Logitech):
+    def send(self, channel):
+        packet(channel)
+        self.all_sent = False
+        devices = self.devices()
+        names = [(d.solaar_name or d.name).strip().casefold() for d in devices]
+        results = []
+        complete = bool(devices)
+        for d, name in zip(devices,names):
+            unique = name and names.count(name)==1 and not name.startswith("-") and not name.isdecimal()
+            sent = bool(unique and not getattr(d,"ambiguous_alias",False) and
+                        getattr(d,"is_active",False) and self.engine._switch_via_solaar(d,channel,channel-1))
+            complete &= sent
+            results.append(f"{d.name} · " + ("Sent" if sent else "Skipped or unavailable"))
+        self.all_sent = complete
+        return "\n".join(results) or "No matching devices. Check Solaar and pairing."
+
+
 def providers():
     engine = HIDPPMaster()
     return [Logitech(engine), Logitech(engine, TransportType.BOLT),
-            Logitech(engine, TransportType.UNIFYING), Huawei()]
+            Logitech(engine, TransportType.UNIFYING), Huawei(), None, None,
+            Logitech(engine, TransportType.BLUETOOTH), Logitech(engine, "usb"), Solaar(engine)]

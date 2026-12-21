@@ -14,7 +14,7 @@ sealed partial class PanelView {
     volatile bool share;
     readonly TextBox address = new() { Header="Other computer’s Bluetooth address", PlaceholderText="10:23:45:67:89:AB", MaxLength=17 };
     readonly ComboBox remote = Choice("Other computer",["Channel 1","Channel 2","Channel 3"]);
-    readonly ToggleSwitch linkToggle = new() { Header="Align cursor over Bluetooth" };
+    readonly ToggleSwitch linkToggle = new() { Header="Connect over Bluetooth" };
     readonly ToggleSwitch copy = new() { Header="Share plain text after switching" };
     readonly TextBlock connection = Label("");
     static bool ValidPeer(string mac) => Regex.IsMatch(mac,@"\A(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\z")
@@ -46,7 +46,9 @@ sealed partial class PanelView {
         remote.SelectedIndex=1;
         body.Children.Add(address);
         body.Children.Add(remote);
+        body.Children.Add(port);
         body.Children.Add(linkToggle);
+        body.Children.Add(align);
         body.Children.Add(connection);
         body.Children.Add(copy);
         body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Both switches reset when you quit."));
@@ -75,16 +77,18 @@ sealed partial class PanelView {
     }
     public void Close() {
         closed=true;
+        AppLogger.LogReceived-=Log;
         Stop();
         Disconnect();
         desktop?.Dispose();
     }
     void RefreshLink() {
-        bool valid=provider.SelectedIndex<3 && ValidPeer(address.Text) && home.SelectedIndex!=remote.SelectedIndex;
+        bool valid=!NoSync && IsLogitech && ValidPeer(address.Text) && home.SelectedIndex!=remote.SelectedIndex;
         linkToggle.IsEnabled=valid && !Testing;
         if(!valid)linkToggle.IsOn=false;
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
         address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
+        port.IsEnabled=!active;
         copy.IsEnabled=active;
         if(!active) {
             Disconnect();
@@ -92,7 +96,7 @@ sealed partial class PanelView {
             return;
         }
         if(peer!=null)return;
-        var link=new BluetoothPeer(Environment.MachineName,address.Text) { LocalChannel=home.SelectedIndex+1 };
+        var link=new BluetoothPeer(host.Text,address.Text,port.SelectedIndex+1) { LocalChannel=home.SelectedIndex+1 };
         peer=link;
         var motion=new EdgeDetector(new AppConfig {TriggerEdge=""});
         tracker=motion;
@@ -104,7 +108,7 @@ sealed partial class PanelView {
         });
         link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
             if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
-            if(Entry(edge) is string entry) {
+            if(align.IsOn && Entry(edge) is string entry) {
                 parked=null;
                 detector?.NotifySwitchedIn(entry);
                 CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
