@@ -5,7 +5,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: 3.0.0
-    CURRENT_PROJECT_VERSION: 1
+    CURRENT_PROJECT_VERSION: 4
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_NSLocalNetworkUsageDescription: Send channel changes to the KVM address you choose.
     PRODUCT_BUNDLE_IDENTIFIER: io.github.silviuk.Lunifier
@@ -14,7 +14,7 @@ targets:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
-    sources: [Desk.swift, Lunifier.swift, Receiver.c, Receiver.h]
+    sources: [Desk.swift, Lunifier.swift, Mac.swift, Receiver.c, Receiver.h]
     dependencies:
       - sdk: IOKit.framework
     settings:

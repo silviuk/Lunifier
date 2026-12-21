@@ -22,8 +22,8 @@ static void received(void *context, IOReturn code, void *sender, IOHIDReportType
 
 // Run off the main thread. Match only a single Logitech vendor collection.
 // A zero channel is a read-only feature search.
-int32_t lunifier_receiver(int32_t channel) {
-    if (channel<0 || channel>3) return -1;
+int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected) {
+    if (channel<0 || channel>3 || family<0 || family>2 || selected<0 || selected>6) return -1;
     IOHIDManagerRef manager = IOHIDManagerCreate(NULL,0);
     if (!manager) return -1;
     int vendor = 0x046d;
@@ -45,6 +45,8 @@ int32_t lunifier_receiver(int32_t channel) {
         if (property(device,CFSTR(kIOHIDVendorIDKey))!=vendor ||
             !(pid==0xc548 || pid==0xc547 || pid==0xc52b || pid==0xc532 || pid==0xc52f) ||
             !IOHIDDeviceConformsTo(device,0xff00,2)) continue;
+        int bolt=pid==0xc548 || pid==0xc547;
+        if ((family==1 && !bolt) || (family==2 && bolt)) continue;
         if(target) { result=-2; goto done; }
         target=device;
     }
@@ -56,6 +58,7 @@ int32_t lunifier_receiver(int32_t channel) {
     IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,received,&answer);
     result=0;
     for (uint8_t slot=1;slot<=6;slot++) {
+        if(selected && selected!=slot) continue;
         answer=(Answer){slot,0};
         uint8_t query[20]={17,slot,0,13,24,20};
         if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20)) {result=-3;break;}
@@ -67,7 +70,7 @@ int32_t lunifier_receiver(int32_t channel) {
             uint8_t command[20]={17,slot,answer.feature,29,(uint8_t)(channel-1)};
             if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,command,20)) {result=-3;break;}
         }
-        result++;
+        result |= 1 << (slot-1);
     }
     IOHIDDeviceUnscheduleFromRunLoop(target,loop,kCFRunLoopDefaultMode);
     IOHIDDeviceClose(target,0);
