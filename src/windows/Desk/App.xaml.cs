@@ -18,6 +18,10 @@ public partial class App : Application
         window.AppWindow.Resize(new Windows.Graphics.SizeInt32(750,850));
         var view = new PanelView();
         window.Content = view.Root;
+        if (PanelView.Testing) view.Root.Loaded += async (_,_) => {
+            try { await view.Check(); Environment.Exit(0); }
+            catch { Environment.Exit(1); }
+        };
         window.Closed += (_,_) => view.Stop();
         window.Activate();
     }
@@ -31,14 +35,36 @@ sealed class PanelView
     readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
     readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
-    readonly ComboBox theme = Choice("Appearance", ["System","Light","Dark"]);
+    readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=150, Maximum=1500, StepFrequency=50,Value=350 };
-    readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
+    readonly ToggleSwitch enabled = new() { Header="Switch once at the screen edge" };
     readonly Dictionary<string,ComboBox> edges = new();
     readonly List<Button> channels = new();
     readonly HidppEngine engine = new();
     EdgeDetector? detector;
     bool busy;
+    public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
+    public async Task Check() {
+        foreach(var mode in new[]{2,1,0}) {
+            theme.SelectedIndex=mode;
+            await Task.Delay(150);
+            if(mode!=0 && Root.ActualTheme!=(ElementTheme)mode) throw new Exception();
+        }
+        for(int i=0;i<3;i++) {
+            home.SelectedIndex=i;
+            if(channels.Where((b,j)=>b.IsEnabled!=(j!=i)).Any()) throw new Exception();
+            if(!Tesmart.Packet(i+1).SequenceEqual(new byte[]{170,187,3,1,(byte)(i+1),238})) throw new Exception();
+        }
+        provider.SelectedIndex=3;
+        if(channels.Any(b=>b.IsEnabled)) throw new Exception();
+        provider.SelectedIndex=4;
+        foreach(var address in new[]{"8.8.8.8","127.0.0.1","localhost","172.32.0.1","10.0.0.255","10.0.0.0"}) {
+            ip.Text=address;
+            if(channels.Any(b=>b.IsEnabled)) throw new Exception();
+        }
+        ip.Text="192.168.1.1";
+        if(!channels[0].IsEnabled || enabled.IsOn) throw new Exception();
+    }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
     record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider);
 
@@ -72,7 +98,7 @@ sealed class PanelView
         body.Children.Add(provider);
         body.Children.Add(ip);
         var scan=new Button {Content="Check devices"};
-        scan.Click+=async (_,_)=>await Run(()=>Backend().Discover());
+        scan.Click+=async (_,_)=>{ enabled.IsOn=false; await Run(()=>Backend().Discover()); };
         body.Children.Add(scan);
         Heading("Screen edges",21);
         body.Children.Add(home);
@@ -86,9 +112,11 @@ sealed class PanelView
         body.Children.Add(layout);
         body.Children.Add(delay);
         body.Children.Add(enabled);
+        body.Children.Add(Label("Turn this back on after each switch. Use the middle of an edge on your primary screen."));
+        Heading("Appearance",21);
         body.Children.Add(theme);
         try {
-            if(File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
+            if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
                 delay.Value=Math.Clamp(p.Delay,150,1500);ip.Text=p.Address??"";
                 provider.SelectedIndex=Math.Clamp(p.Provider,0,4);
@@ -108,6 +136,7 @@ sealed class PanelView
     };
     void Save() {
         Root.RequestedTheme=(ElementTheme)theme.SelectedIndex;
+        if(Testing)return;
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
@@ -147,6 +176,7 @@ sealed class PanelView
     }
     async Task Switch(int channel,bool manual) {
         if(busy || channel==home.SelectedIndex+1 || provider.SelectedIndex==3)return;
+        enabled.IsOn=false;
         var backend=Backend();
         if(manual) {
             var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",

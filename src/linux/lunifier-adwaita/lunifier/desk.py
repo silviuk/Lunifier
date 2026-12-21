@@ -59,7 +59,7 @@ class Desk(Adw.ApplicationWindow):
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
                                     "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"])
         self.ip = Adw.EntryRow(title="KVM address · unencrypted TCP 5000")
-        self.ip.set_text(str(cfg.get("ip", ""))[:15])
+        self.ip.set_text(str(cfg.get("ip", "")))
         hardware.add(self.ip)
         scan = Gtk.Button(label="Check devices", valign=Gtk.Align.CENTER)
         scan.connect("clicked", lambda *_: self.run(self.backend().discover))
@@ -70,9 +70,11 @@ class Desk(Adw.ApplicationWindow):
         self.home = combo(edges, "This computer", channels)
         self.edges = [combo(edges, name, ["Off"] + channels) for name in EDGES]
         self.delay = combo(edges, "Edge delay", ["350 ms", "150 ms", "600 ms", "1 second"])
-        self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
+        self.enabled = Adw.SwitchRow(title="Switch once at the screen edge")
         edges.add(self.enabled)
-        self.theme = combo(edges, "Appearance", ["System", "Light", "Dark"])
+        appearance = Adw.PreferencesGroup(title="Appearance")
+        page.add(appearance)
+        self.theme = combo(appearance, "Theme", ["System", "Light", "Dark"])
         self.settings = [self.provider, self.home, *self.edges, self.theme, self.delay]
         for c in self.settings:
             c.connect("notify::selected", self.update)
@@ -116,7 +118,7 @@ class Desk(Adw.ApplicationWindow):
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
         allowed = bool(mapping) and mode < 3 and here not in mapping.values() and x11
         self.enabled.set_sensitive(allowed)
-        self.enabled.set_subtitle("Choose a different computer for each active edge." if x11
+        self.enabled.set_subtitle("Use the middle of a primary screen edge. Turn this back on after each switch." if x11
                                   else "Global edges require X11. Use the channel buttons on Wayland.")
         if not allowed:
             self.enabled.set_active(False)
@@ -134,6 +136,7 @@ class Desk(Adw.ApplicationWindow):
         return False
 
     def ask(self, row, channel):
+        self.enabled.set_active(False)
         dialog = Adw.AlertDialog(heading=f"Switch to channel {channel}?",
                                  body="Use the physical channel button to return if needed.")
         dialog.add_response("cancel", "Cancel")
@@ -147,6 +150,7 @@ class Desk(Adw.ApplicationWindow):
     def run(self, action):
         if self.busy or self.closed:
             return
+        self.enabled.set_active(False)
         self.busy = True
         self.update()
         self.info.set_title("Working…")

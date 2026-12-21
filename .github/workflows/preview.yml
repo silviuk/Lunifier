@@ -25,6 +25,16 @@ jobs:
         with:
           name: android-debug
           path: src/android/build/outputs/apk/debug/*.apk
+      - run: sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash tests/android-themes.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Android-themes
+          path: android-*.png
   apple:
     runs-on: macos-26
     defaults:
@@ -33,7 +43,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          swiftc Desk.swift ../../tests/apple/main.swift -o check && ./check
+          swiftc Desk.swift ../../tests/apple/main.swift -o check
+          ./check
           brew install xcodegen
           xcodegen generate
           xcodebuild -scheme LunifierMac -configuration Debug -destination 'platform=macOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO build
@@ -44,6 +55,22 @@ jobs:
         with:
           name: apple-preview
           path: src/apple/*.zip
+      - run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" out/Build/Products/Debug-iphonesimulator/Lunifier.app
+          for theme in light dark; do
+            xcrun simctl ui "$device" appearance "$theme"
+            xcrun simctl launch --terminate-running-process "$device" io.github.silviuk.Lunifier
+            sleep 4
+            xcrun simctl io "$device" screenshot "$theme.png"
+            xcrun simctl terminate "$device" io.github.silviuk.Lunifier
+          done
+          xcrun simctl shutdown "$device"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iOS-themes
+          path: src/apple/*.png
   windows:
     runs-on: windows-latest
     steps:
@@ -55,7 +82,9 @@ jobs:
       - run: dotnet publish src/windows/Desk -c Release -r win-x64 --self-contained true -o preview
       - shell: pwsh
         run: |
-          $p = Start-Process preview/Lunifier3.exe -PassThru
+          $check = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -ArgumentList --smoke -PassThru
+          if (!$check.WaitForExit(30000) -or $check.ExitCode -ne 0) {throw "Theme or device checks failed"}
+          $p = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -PassThru
           try {
             for ($n=0;$n -lt 50;$n++) {
               Start-Sleep -Milliseconds 400

@@ -14,6 +14,21 @@ for theme in [1,2,0]:
 for i in range(3):
     w.home.set_selected(i)
     assert [row.get_sensitive() for row in w.rows] == [j != i for j in range(3)]
+from unittest.mock import patch
+with patch("lunifier.desk.ScreenEdgeDetector") as detector:
+    w.edges[0].set_selected(2)
+    assert w.enabled.get_sensitive()
+    w.enabled.set_active(True)
+    detector.return_value.start.assert_called_once()
+    with patch.object(w.backend(), "send", return_value="Sent") as send:
+        w.trigger(detector.return_value, 2)
+        assert not w.enabled.get_active()
+        w.trigger(detector.return_value, 2)
+        while w.busy:
+            GLib.MainContext.default().iteration(True)
+        send.assert_called_once_with(2)
+    w.edges[0].set_selected(3)
+    assert not w.enabled.get_sensitive()
 w.provider.set_selected(3)
 assert not any(row.get_sensitive() for row in w.rows)
 w.provider.set_selected(4)
