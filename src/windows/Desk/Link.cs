@@ -93,7 +93,7 @@ sealed partial class PanelView {
         if(!valid)linkToggle.IsOn=false;
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
         address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
-        port.IsEnabled=!active;
+        port.IsEnabled=host.IsEnabled=!active;
         find.IsEnabled=!active && watcher==null;
         results.IsHitTestVisible=!active;
         copy.IsEnabled=active;
@@ -115,10 +115,10 @@ sealed partial class PanelView {
         });
         link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
             if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
-            if(align.IsOn && Entry(edge) is string entry) {
+            if(Entry(edge) is string entry) {
                 parked=null;
                 detector?.NotifySwitchedIn(entry);
-                CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
+                if(align.IsOn)CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
             }
             if(share && SafeText(text) is string safe) {
                 try {

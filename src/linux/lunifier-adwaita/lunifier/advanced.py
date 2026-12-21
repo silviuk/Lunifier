@@ -111,13 +111,19 @@ class Advanced:
         return {m.id:self.maps.get(m.id, {"enabled":False,"edges":{}}) for m in self.monitors}
 
     def preview_edges(self):
-        edges = {k:list(v["edges"]) for k,v in self.maps.items() if v["enabled"] and v["edges"]}
+        edges = {k:[edge for edge,ch in v["edges"].items() if ch != self.home.get_selected()+1]
+                 for k,v in self.maps.items() if v["enabled"]}
+        edges = {k:v for k,v in edges.items() if v}
         if edges:
             self.overlay.show(int(self.span.get_value()), edges)
         else:
+            self.stack.set_visible_child_name("desk")
             self.info.set_title("Choose an edge and another channel first.")
 
     def import_layout(self):
+        if self.busy:
+            return
+        self.stack.set_visible_child_name("desk")
         try:
             path = Path(GLib.get_user_config_dir()) / "lunifier/config.json"
             raw = json.loads(path.read_text())

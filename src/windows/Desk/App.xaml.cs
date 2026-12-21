@@ -13,7 +13,11 @@ public partial class App : Application
     private Window? window;
     EventWaitHandle? wake;
     RegisteredWaitHandle? listener;
-    public App() => InitializeComponent();
+    public App() {
+        if(PanelView.Testing)UnhandledException+=(_,e)=>File.WriteAllText(
+            Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),e.Message+"\n"+e.Exception);
+        InitializeComponent();
+    }
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         if(!PanelView.Testing) {
@@ -64,6 +68,13 @@ sealed partial class PanelView
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         if(!DisplayInput.Supports("vcp(60(0f 11 12))",2) || DisplayInput.Supports("vcp(60(0f 11))",3) || DisplayInput.Supports("160(11)",2)) throw new Exception();
+        for(int i=0;i<provider.Items.Count;i++) {
+            provider.SelectedIndex=i;
+            var saved=new Prefs(0,0,350,new(),"",provider.SelectedIndex);
+            var prefs=JsonSerializer.Deserialize<Prefs>(JsonSerializer.Serialize(saved))!;
+            if(SavedProvider(prefs.Provider)!=i)throw new Exception("Connection changed on reload");
+        }
+        provider.SelectedIndex=0;
         var sample=Convert.FromHexString("4C554E4901051023456789AB00000000");
         if(ParseBeacon(sample)?.mac!="10:23:45:67:89:AB")throw new Exception("Discovery");
         sample[5]=31;
@@ -114,9 +125,16 @@ sealed partial class PanelView
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     void Heading(string text, int size) {
         if(size==21 && text!="Devices"){
-            body=new StackPanel{Spacing=12};
-            sections.Children.Add(new Expander{ Header=text,Content=body,
-                HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch });
+            var content=new StackPanel{Spacing=12,Visibility=Visibility.Collapsed};
+            var button=new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton {
+                Content="＋  "+text,HorizontalAlignment=HorizontalAlignment.Stretch,
+                HorizontalContentAlignment=HorizontalAlignment.Left,MinHeight=44 };
+            AutomationProperties.SetName(button,text);
+            button.Checked+=(_,_)=>{button.Content="−  "+text;content.Visibility=Visibility.Visible;};
+            button.Unchecked+=(_,_)=>{button.Content="＋  "+text;content.Visibility=Visibility.Collapsed;};
+            sections.Children.Add(button);
+            sections.Children.Add(content);
+            body=content;
             return;
         }
         var label=Label(text);
@@ -180,7 +198,7 @@ sealed partial class PanelView
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
                 delay.Value=Math.Clamp(p.Delay,50,1500);ip.Text=p.Address??"";
-                provider.SelectedIndex=Math.Clamp(p.Provider,0,5);
+                provider.SelectedIndex=SavedProvider(p.Provider);
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
                 if(p.Layout!=null)Restore(p.Layout,false);
                 resume.IsOn=p.Resume;
@@ -196,8 +214,9 @@ sealed partial class PanelView
         Listen();
         Update();
     }
+    int SavedProvider(int value) => value>=0 && value<provider.Items.Count ? value : 0;
     bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 6 or 7;
-    static bool NoSync=>Environment.GetCommandLineArgs().Any(a=>a is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
+    static bool NoSync=>Environment.GetEnvironmentVariable("LUNIFIER_NO_BTSYNC")=="1" || Environment.GetCommandLineArgs().Any(a=>a.ToLowerInvariant() is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
     IProvider Backend() => provider.SelectedIndex switch {
         6=>new Logitech(engine,TransportType.Bluetooth),7=>new Logitech(engine,TransportType.Unifying,true),
         1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),

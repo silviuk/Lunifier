@@ -112,5 +112,20 @@ startup = Path(config.name)/"autostart/lunifier3-preview.desktop"
 assert "lunifier.desk" in startup.read_text()
 w.login.set_active(False)
 assert not startup.exists()
+from unittest.mock import Mock
+w.align.set_active(False)
+w.peer = Mock()
+w.detector = Mock()
+w.parked = ("left", 0, 100)
+with patch("lunifier.desk.CursorManager") as cursor:
+    w.receive(w.peer, "left", .5, None)
+    cursor.assert_not_called()
+    w.detector.notify_switched_in.assert_called_once_with("right")
+    assert w.parked is None
 w.close()
+os.environ["LUNIFIER_NO_BTSYNC"] = "1"
+isolated = Desk(app)
+assert isolated.stack.get_child_by_name("link") is None
+assert not isolated.link.get_sensitive()
+isolated.close()
 print("GNOME theme, state and provider checks passed")

@@ -80,7 +80,7 @@ sealed partial class PanelView {
                     m.Edges.TryGetValue(e,out var c) && c is >=1 and <=3 ? c:null)};
             }
             if(!maps.ContainsKey("0") && cfg.EdgeChannels!=null)
-                maps["0"]=new MonitorEdgeConfig{Edges=cfg.EdgeChannels};
+                maps["0"]=new MonitorEdgeConfig{Edges=edges.Keys.ToDictionary(e=>e,e=>cfg.EdgeChannels.TryGetValue(e,out var c) && c is >=1 and <=3 ? c:null)};
             display.SelectedIndex=0;
             DrawLayout();
         } finally { loading=false; }
@@ -154,9 +154,9 @@ sealed partial class PanelView {
         catch {status.Text="Clipboard unavailable.";}
     }
     public void OnStart(Window window) {
-        var args=Environment.GetCommandLineArgs();
+        var args=Environment.GetCommandLineArgs().Select(a=>a.ToLowerInvariant()).ToArray();
         if(resume.IsOn && enabled.IsEnabled)enabled.IsOn=true;
-        if(desktop?.Available==true && !args.Any(a=>a is "--gui" or "--show") &&
-            (minimized.IsOn || args.Any(a=>a is "--minimized" or "--daemon" or "-d")))window.AppWindow.Hide();
+        if(desktop?.Available==true && !args.Any(a=>a is "--gui" or "--show" or "-gui" or "/gui" or "-show") &&
+            (minimized.IsOn || args.Any(a=>a is "--minimized" or "--daemon" or "-d" or "-minimized" or "/minimized" or "/daemon")))window.AppWindow.Hide();
     }
 }

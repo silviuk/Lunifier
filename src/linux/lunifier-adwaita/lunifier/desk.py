@@ -57,6 +57,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             row.connect("activated", self.ask, n)
             self.rows.append(row)
             group.add(row)
+        self.stack = stack
         self.info = Adw.ActionRow(title="Choose a connection and find your devices.", use_markup=False)
         group.add(self.info)
         try:
@@ -197,7 +198,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if not valid:
             self.link.set_active(False)
         active = valid and self.link.get_active()
-        for row in (self.address, self.remote, self.home, self.port):
+        for row in (self.address, self.remote, self.home, self.port, self.host):
             row.set_sensitive(not active)
         self.copy.set_sensitive(active)
         if not active:
@@ -228,11 +229,12 @@ class Desk(Adw.ApplicationWindow, Advanced):
         side = entry(edge, ratio)
         if not side:
             return False
-        if side != "manual" and self.align.get_active():
+        if side != "manual":
             self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
-            CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
+            if self.align.get_active():
+                CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
         if self.share and safe_text(text):
             self.get_clipboard().set(text)
         return False
