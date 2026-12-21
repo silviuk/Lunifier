@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 for ip in ["10.0.0.1", "172.16.0.1", "172.31.9.9", "192.168.10.254"] {
     precondition(Desk.address(ip) == ip)
