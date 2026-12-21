@@ -80,6 +80,7 @@ def verify(fd, device):
 
 class Logitech:
     def __init__(self, engine, transport=None):
+        self.all_sent = False
         self.engine, self.transport = engine, transport
 
     def devices(self):
@@ -101,6 +102,8 @@ class Logitech:
 
     def send(self, channel):
         packet(channel)
+        self.all_sent = False
+        success = True
         results = []
         for d in self.devices():
             status = "Skipped (feature unverified)"
@@ -119,7 +122,9 @@ class Logitech:
                     status = "Permission denied"
                 except OSError:
                     status = "Unavailable"
+            success = success and status == "Sent"
             results.append(f"{d.name} · {status}")
+        self.all_sent = bool(results) and success
         return "\n".join(results) or "No matching devices."
 
 

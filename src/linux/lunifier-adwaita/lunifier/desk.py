@@ -9,6 +9,11 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
 from .providers import providers, Tesmart, private_ip
 from .edge_detector import ScreenEdgeDetector
+from .paired import PairedLink, entry, valid_peer, safe_text
+from .clipboard import ClipboardManager, CursorManager
+from .monitors import get_monitors, get_virtual_desktop_bounds
+from .tray import LunifierTray
+from .shortcuts import Shortcuts
 
 PATH = Path(GLib.get_user_config_dir()) / "lunifier3" / "desk.json"
 EDGES = ("Left", "Right", "Top", "Bottom")
@@ -72,15 +77,134 @@ class Desk(Adw.ApplicationWindow):
         self.delay = combo(edges, "Edge delay", ["350 ms", "150 ms", "600 ms", "1 second"])
         self.enabled = Adw.SwitchRow(title="Switch once at the screen edge")
         edges.add(self.enabled)
+        self.peer = self.tracker = self.shortcuts = None
+        self.prompt = self.share = False
+        self.tray = LunifierTray(self.present, self.close)
+        handoff = Adw.PreferencesGroup(title="Bluetooth handoff",
+            description="Pair in Bluetooth settings first. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
+        page.add(handoff)
+        self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
+        self.address.set_text(str(cfg.get("peer", "")))
+        handoff.add(self.address)
+        self.remote = combo(handoff, "Other computer", channels)
+        if "Other computer" not in cfg:
+            self.remote.set_selected(1)
+        self.link = Adw.SwitchRow(title="Align cursor over Bluetooth")
+        self.copy = Adw.SwitchRow(title="Share plain text after switching",
+            subtitle="This can include passwords. Use only with a trusted computer. Resets on exit.")
+        handoff.add(self.link)
+        handoff.add(self.copy)
+        self.link.connect("notify::active", self.update)
+        self.address.connect("changed", self.update)
+        self.copy.connect("notify::active", lambda row, *_: setattr(self, "share", row.get_active()))
         appearance = Adw.PreferencesGroup(title="Appearance")
         page.add(appearance)
         self.theme = combo(appearance, "Theme", ["System", "Light", "Dark"])
-        self.settings = [self.provider, self.home, *self.edges, self.theme, self.delay]
+        self.keys = Adw.SwitchRow(title="Global shortcuts · Ctrl + Alt + 1, 2, 3")
+        self.keys.connect("notify::active", self.toggle_keys)
+        appearance.add(self.keys)
+        hide = Adw.ActionRow(title="Hide in system tray", activatable=True)
+        hide.connect("activated", self.hide_tray)
+        appearance.add(hide)
+        self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.delay]
         for c in self.settings:
             c.connect("notify::selected", self.update)
         self.ip.connect("changed", self.update)
         self.enabled.connect("notify::active", self.update)
         self.update()
+
+    def hide_tray(self, *_):
+        if self.tray.registered:
+            self.set_visible(False)
+        else:
+            self.info.set_title("Your desktop needs a StatusNotifier or AppIndicator extension.")
+
+    def toggle_keys(self, row, *_):
+        if self.shortcuts:
+            self.shortcuts.close()
+            self.shortcuts = None
+        if row.get_active():
+            try:
+                self.shortcuts = Shortcuts(self.shortcut)
+            except Exception:
+                self.info.set_title("Check python3-xlib and whether another app uses these shortcuts.")
+                row.set_active(False)
+
+    def shortcut(self, channel):
+        if self.closed or self.prompt or not self.rows[channel-1].get_sensitive():
+            return
+        self.present()
+        self.ask(self.rows[channel-1], channel)
+
+    def disconnect_peer(self):
+        old, self.peer = self.peer, None
+        self.copy.set_active(False)
+        if old:
+            old.stop()
+        if self.tracker:
+            self.tracker.stop()
+            self.tracker = None
+
+    def refresh_link(self, x11, mode, here):
+        mac = self.address.get_text()
+        other = self.remote.get_selected() + 1
+        valid = x11 and mode < 3 and valid_peer(mac) and here != other
+        self.link.set_sensitive(valid)
+        if not valid:
+            self.link.set_active(False)
+        active = valid and self.link.get_active()
+        for row in (self.address, self.remote, self.home):
+            row.set_sensitive(not active)
+        self.copy.set_sensitive(active)
+        if not active:
+            self.disconnect_peer()
+            self.link.set_subtitle("Ready to connect" if valid else
+                "Requires X11, Logitech, two different channels and a paired address.")
+            return
+        if self.peer:
+            return
+        tracker = ScreenEdgeDetector(monitor_configs={"0": {"enabled": False, "edges": {}}})
+        tracker.start()
+        self.tracker = tracker
+        peer = PairedLink("Lunifier", mac)
+        self.peer = peer
+        peer.movement = lambda: tracker.last_movement
+        peer.on_switch_received = lambda *a: GLib.idle_add(self.receive, peer, *a)
+        def connected(ok):
+            if self.peer is peer:
+                self.link.set_subtitle("Connected" if ok else "Waiting for the other computer…")
+            return False
+        peer.on_peer_status_changed = lambda ok: GLib.idle_add(connected, ok)
+        connected(False)
+        peer.begin(here, other)
+
+    def receive(self, peer, edge, ratio, text):
+        if self.peer is not peer or self.closed:
+            return False
+        side = entry(edge, ratio)
+        if not side:
+            return False
+        if side != "manual":
+            if self.detector:
+                self.detector.notify_switched_in(side)
+            CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
+        if self.share and safe_text(text):
+            self.get_clipboard().set(text)
+        return False
+
+    def switch(self, backend, channel, edge="manual", ratio=0.5):
+        peer = self.peer
+        other = self.remote.get_selected() + 1
+        def read():
+            if self.share and self.peer is peer:
+                return safe_text(ClipboardManager.get_text())
+        def send():
+            result = backend.send(channel)
+            if (peer and self.peer is peer and peer.is_connected and channel == other
+                    and getattr(backend, "all_sent", False)):
+                peer.confirm_switch(channel, edge, ratio, read)
+            return result
+        self.run(send)
 
     def backend(self):
         i = self.provider.get_selected()
@@ -88,6 +212,9 @@ class Desk(Adw.ApplicationWindow):
 
     def close_desk(self, *_):
         self.closed = True
+        self.disconnect_peer()
+        if self.shortcuts:
+            self.shortcuts.close()
         if self.detector:
             self.detector.stop()
 
@@ -108,6 +235,7 @@ class Desk(Adw.ApplicationWindow):
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
         cfg = {c.get_title(): c.get_selected() for c in self.settings}
+        cfg["peer"] = self.address.get_text()
         cfg["ip"] = self.ip.get_text()
         try:
             PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -116,6 +244,9 @@ class Desk(Adw.ApplicationWindow):
             self.info.set_title("Couldn’t save your layout.")
         mapping = {e.get_title().lower(): e.get_selected() for e in self.edges if e.get_selected()}
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
+        self.refresh_link(x11, mode, here)
+        self.keys.set_sensitive(x11)
+        self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
         allowed = bool(mapping) and mode < 3 and here not in mapping.values() and x11
         self.enabled.set_sensitive(allowed)
         self.enabled.set_subtitle("Use the middle of a primary screen edge. Turn this back on after each switch." if x11
@@ -126,16 +257,19 @@ class Desk(Adw.ApplicationWindow):
             detector = ScreenEdgeDetector(active_edges=list(mapping),
                 hold_delay_ms=[350,150,600,1000][self.delay.get_selected()],
                 monitor_configs={"0": {"enabled": True, "edges": mapping}},
-                on_trigger_callback=lambda edge, *_: GLib.idle_add(self.trigger, detector, mapping.get(edge)))
+                on_trigger_callback=lambda edge, x, y, ratio, *_: GLib.idle_add(self.trigger, detector, mapping.get(edge), edge, ratio))
             self.detector = detector
             detector.start()
 
-    def trigger(self, detector, channel):
+    def trigger(self, detector, channel, edge="manual", ratio=0.5):
         if detector is self.detector and channel and self.rows[channel-1].get_sensitive():
-            self.run(lambda backend=self.backend(): backend.send(channel))
+            self.switch(self.backend(), channel, edge, ratio)
         return False
 
     def ask(self, row, channel):
+        if self.prompt or not row.get_sensitive() or self.closed:
+            return
+        self.prompt = True
         self.enabled.set_active(False)
         dialog = Adw.AlertDialog(heading=f"Switch to channel {channel}?",
                                  body="Use the physical channel button to return if needed.")
@@ -144,7 +278,11 @@ class Desk(Adw.ApplicationWindow):
         dialog.set_close_response("cancel")
         dialog.set_response_appearance("send", Adw.ResponseAppearance.SUGGESTED)
         backend = self.backend()
-        dialog.connect("response", lambda _, r: self.run(lambda: backend.send(channel)) if r == "send" else None)
+        def answer(_, response):
+            self.prompt = False
+            if response == "send" and row.get_sensitive():
+                self.switch(backend, channel)
+        dialog.connect("response", answer)
         dialog.present(self)
 
     def run(self, action):

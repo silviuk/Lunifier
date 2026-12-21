@@ -33,6 +33,32 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector:
         send.assert_called_once_with(2)
     w.edges[0].set_selected(3)
     assert not w.enabled.get_sensitive()
+w.keys.set_active(True)
+assert w.shortcuts
+w.keys.set_active(False)
+assert not w.shortcuts
+w.address.set_text("10:23:45:67:89:AB")
+w.remote.set_selected(0)
+with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEdgeDetector"):
+    w.link.set_active(True)
+    link = factory.return_value
+    link.begin.assert_called_once_with(3, 1)
+    w.copy.set_active(True)
+    assert w.share
+    with patch.object(w.backend(), "send", return_value="Sent"):
+        w.backend().all_sent = False
+        w.switch(w.backend(), 1)
+        while w.busy:
+            GLib.MainContext.default().iteration(True)
+        link.confirm_switch.assert_not_called()
+        w.backend().all_sent = True
+        w.switch(w.backend(), 1, "left", 0.3)
+        while w.busy:
+            GLib.MainContext.default().iteration(True)
+        link.confirm_switch.assert_called_once()
+    w.link.set_active(False)
+    assert not w.share and w.peer is None
+    link.stop.assert_called_once()
 w.provider.set_selected(3)
 assert not any(row.get_sensitive() for row in w.rows)
 w.provider.set_selected(4)

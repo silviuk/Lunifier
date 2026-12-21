@@ -209,6 +209,7 @@ def _determine_icon_name() -> str:
 
 class LunifierTray:
     def __init__(self, on_show: Callable[[], None], on_quit: Callable[[], None]):
+        self.registered = False
         self.on_show = on_show
         self.on_quit = on_quit
         self.connection: Optional[Gio.DBusConnection] = None
@@ -277,6 +278,7 @@ class LunifierTray:
     def _on_register_finished(self, conn, res):
         try:
             conn.call_finish(res)
+            self.registered = True
             log("Tray", "Successfully registered with StatusNotifierWatcher.")
         except Exception as ex:
             log("Tray", f"StatusNotifierWatcher registration finished with note: {ex}")
