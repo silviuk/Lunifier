@@ -17,6 +17,7 @@ import java.net.*
 
 object Desk {
     fun address(text: String): ByteArray? {
+        if (text.length !in 7..15) return null
         val a = text.split(".").mapNotNull { it.toIntOrNull() }
         if (a.size != 4 || a.joinToString(".") != text || a.any { it !in 0..255 } || a.last() !in 1..254) return null
         if (!(a[0]==10 || a[0]==172 && a[1] in 16..31 || a[0]==192 && a[1]==168)) return null
@@ -67,7 +68,7 @@ class MainActivity : ComponentActivity() {
                         Text(status)
                         HorizontalDivider()
                         Text("TESmart · TCP 5000",style=MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(ip,{ ip=it.take(15) },label={Text("KVM address")},placeholder={Text("192.168.1.10")},
+                        OutlinedTextField(ip,{ ip=it; prefs.edit().putString("ip",it).apply() },label={Text("KVM address")},placeholder={Text("192.168.1.10")},
                             enabled=!busy,singleLine=true,isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
                         Text("For compatible 8×1 switches on a trusted network. Commands are unencrypted. This remote does not control Logitech devices directly.",style=MaterialTheme.typography.bodyMedium)
                         Text("Appearance")
@@ -87,7 +88,6 @@ class MainActivity : ComponentActivity() {
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) { Desk.send(ip,channel) }
-                                    prefs.edit().putString("ip",ip).apply()
                                     status="Sent request for channel $channel."
                                 } catch (e: java.io.IOException) { status="Couldn’t connect. Check Wi-Fi and the KVM address." }
                                 catch (e: SecurityException) { status="Allow local network access and try again." }

@@ -14,12 +14,12 @@ targets:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
-    sources: [Lunifier.swift]
+    sources: [Desk.swift, Lunifier.swift]
   Lunifier:
     type: application
     platform: iOS
     deploymentTarget: "17.0"
-    sources: [Lunifier.swift]
+    sources: [Desk.swift, Lunifier.swift]
     settings:
       base:
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
