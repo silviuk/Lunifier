@@ -1,6 +1,8 @@
 param (
     [string]$version = "2.2.4",
-    [switch]$NoBtSync
+    [switch]$NoBtSync,
+    [switch]$InstallerOnly,
+    [switch]$TestRuntimeDownload
 )
 $ErrorActionPreference = "Stop"
 
@@ -22,11 +24,12 @@ Write-Host "[1/3] Building & Publishing Native .NET 10 Binary..." -ForegroundCol
 $dotnetExe = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 
 $csprojPath = Join-Path $rootDir "src\windows\Lunifier.Windows\Lunifier.Windows.csproj"
-$buildArgs = @("publish", "-c", "Release", $csprojPath, "-r", "win-x64", "--self-contained", "true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:PublishSingleFile=true", "-o", $distWindowsDir)
+$buildArgs = @("publish", "-c", "Release", $csprojPath, "-r", "win-x64", "-p:PublishSingleFile=true")
 if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
-& $dotnetExe @buildArgs
+$setupDir = Join-Path $distDir "$targetDirName-thin"
+& $dotnetExe @buildArgs --self-contained false -o $setupDir
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] dotnet publish failed with exit code $LASTEXITCODE" -ForegroundColor Red
     exit 1
@@ -55,11 +58,37 @@ if (-not $isccExe) {
 
 $issPath = Join-Path $scriptDir "installer.iss"
 $outBase = "Lunifier-Setup-$version$fileSuffix"
-& $isccExe "/DMyAppVersion=$version" "/DOutputBaseFilename=$outBase" "/DSourceDir=$distWindowsDir" $issPath
-if ($LASTEXITCODE -ne 0) {
-    Write-Host "[ERROR] Inno Setup compilation failed!" -ForegroundColor Red
-    exit 1
+# Resolve and validate the official runtime once per build. Only its URL
+# and SHA-256 are embedded in setup. No network request on equipped PCs.
+$metadata = Invoke-RestMethod 'https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json'
+$latest = $metadata.'latest-runtime'
+if ($latest -notmatch '^10\.0\.\d+$') { throw "Invalid .NET 10 release" }
+$desktop = $metadata.releases | Where-Object { $_.windowsdesktop.version -eq $latest } | Select-Object -First 1
+$file = $desktop.windowsdesktop.files | Where-Object name -eq 'windowsdesktop-runtime-win-x64.exe'
+$url = "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/$latest/windowsdesktop-runtime-$latest-win-x64.exe"
+if ($file.url -ne $url -or !$file.hash) { throw 'Unexpected desktop runtime metadata' }
+$runtime = Join-Path $distDir "windowsdesktop-runtime-$latest-win-x64.exe"
+if (!(Test-Path $runtime) -or (Get-FileHash $runtime -Algorithm SHA512).Hash -ne $file.hash) {
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $runtime
 }
+if ((Get-FileHash $runtime -Algorithm SHA512).Hash -ne $file.hash) { throw 'Runtime checksum mismatch' }
+$signature = Get-AuthenticodeSignature $runtime
+if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(^|, )O=Microsoft Corporation(,|$)') {
+    throw 'Expected a Microsoft-signed runtime installer'
+}
+$hash = (Get-FileHash $runtime -Algorithm SHA256).Hash
+$defines = @("/DMyAppVersion=$version", "/DSourceDir=$setupDir", "/DRuntimeUrl=$url", "/DRuntimeHash=$hash")
+& $isccExe /Q @defines "/DOutputBaseFilename=$outBase" $issPath
+if ($LASTEXITCODE) { throw 'Setup compilation failed' }
+if ($TestRuntimeDownload) {
+    & $isccExe /Q @defines /DTestRuntimeDownload "/DOutputBaseFilename=TestRuntimeDownload" $issPath
+    if ($LASTEXITCODE) { throw 'Runtime test compilation failed' }
+}
+if ($InstallerOnly) { return }
+
+# Keep portable builds self-contained and isolated from the thin installer.
+& $dotnetExe @buildArgs --self-contained true -p:IncludeNativeLibrariesForSelfExtract=true -o $distWindowsDir
+if ($LASTEXITCODE) { throw 'Portable publish failed' }
 
 # 3. Create Portable ZIP
 Write-Host "[3/3] Creating Portable Windows ZIP..." -ForegroundColor Yellow

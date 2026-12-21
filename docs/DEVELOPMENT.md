@@ -7,6 +7,8 @@ Use the [2.0 branch](https://github.com/silviuk/Lunifier/tree/2.0) for the nativ
 2. Run `setup_windows.bat` (builds the native .NET 10 solution and publishes single-file `Lunifier.exe` to `dist\windows\`).
 3. Run `run_gui.bat` to open the Windows 11 Fluent settings UI, or `install_windows.ps1` to install shortcuts and startup integration.
 
+For Windows releases, run `./scripts/build_windows_installer.ps1` in PowerShell with Inno Setup 6 and the .NET 10 SDK. Add `-NoBtSync` for the standalone edition or `-InstallerOnly` to skip the portable ZIP. The build downloads and verifies the latest Microsoft x64 desktop installer and embeds its URL and hash in setup. Only the portable ZIP includes the runtime. Rebuild setup to refresh the pinned patch.
+
 ### 2. Ubuntu 24.04+ Native Setup (GTK4 + Libadwaita)
 1. Open a terminal in the repository:
    ```bash

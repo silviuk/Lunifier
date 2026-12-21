@@ -78,10 +78,49 @@ jobs:
               Remove-Item Env:DOTNET_ROOT_X64, Env:DOTNET_BUNDLE_EXTRACT_BASE_DIR
             }
           }
+      - name: Build and exercise both setup paths
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          function Test-LunifierSetup($file, $scenario, $edition) {
+            $log = "$PWD\$scenario.log"
+            $target = "$PWD\installed"
+            $process = Start-Process $file -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /TASKS= /DIR=`"$target`" /LOG=`"$log`"" -PassThru -Wait
+            if ($process.ExitCode) {
+              Get-Content $log -Tail 35
+              throw "Setup failed $($process.ExitCode)"
+            }
+            $lines = Get-Content $log -Raw
+            if ($scenario -eq "download") {
+              if (!$lines.Contains("verified desktop runtime after setup")) { throw "Runtime install not exercised" }
+            } elseif (!$lines.Contains("using installed .NET") -or $lines.Contains("fetching .NET")) {
+              throw "Setup should reuse the installed runtime"
+            }
+            Select-String -Path $log -Pattern 'Lunifier: ' | ForEach-Object { Write-Output $_.Line }
+            if ((Get-FileHash "$target\Lunifier.exe").Hash -ne (Get-FileHash "dist/windows$edition-thin/Lunifier.exe").Hash) { throw "Wrong payload" }
+            $app = Start-Process "$target\Lunifier.exe" -ArgumentList "--gui" -PassThru
+            try {
+              for ($i=0; $i -lt 60; $i++) {
+                Start-Sleep -Milliseconds 500
+                $app.Refresh()
+                if ($app.HasExited) { throw "Installed app failed to start" }
+                if ($app.MainWindowTitle.StartsWith("Lunifier - Logitech")) { break }
+              }
+              if (!$app.MainWindowTitle.StartsWith("Lunifier - Logitech")) { throw "Missing application window" }
+              Write-Output "$scenario launched $($app.MainWindowTitle)"
+            } finally {
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            }
+          }
+          ./scripts/build_windows_installer.ps1 -InstallerOnly -TestRuntimeDownload
+          Test-LunifierSetup "dist/TestRuntimeDownload.exe" "download" ""
+          Test-LunifierSetup "dist/Lunifier-Setup-2.2.4.exe" "reuse" ""
+          ./scripts/build_windows_installer.ps1 -InstallerOnly -NoBtSync
+          Test-LunifierSetup "dist/Lunifier-Setup-2.2.4-nobtsync.exe" "reuse-no-sync" "-nobtsync"
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: '*.zip'
+          path: dist/Lunifier-Setup-*.exe
   prerelease:
     needs: [linux, windows]
     runs-on: ubuntu-24.04
@@ -99,16 +138,13 @@ jobs:
           test "$(gh release view v2.2.4 --json isPrerelease -q .isPrerelease)" = true
           gh release view v2.2.4 --json body -q .body > original.md
           gh release download v2.2.4 -p SHA256SUMS.txt
-          sed -i '/-portable.zip$/d' SHA256SUMS.txt
-          sha256sum *-portable.zip >> SHA256SUMS.txt
-          gh release upload v2.2.4 *-portable.zip SHA256SUMS.txt --clobber
-          sed -i '/^\*\*Windows users\*\*/d' original.md
-          sed 's/Windows x64 requires .NET 9 Desktop Runtime./The original smaller Windows ZIPs require .NET 9 Desktop Runtime./' original.md > notes.md
-          if ! grep -q 'x64-portable.zip' notes.md; then
-            {
-              echo '**Windows users** — Download [the portable ZIP](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-x64-portable.zip) or [portable without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-nobtsync-x64-portable.zip). Extract and run Lunifier.exe. Both include .NET 10 LTS. No separate installation is needed.'
-              echo
-              cat notes.md
-            } > updated.md
-            gh release edit v2.2.4 --notes-file updated.md
-          fi
+          sed -i '/  Lunifier-Setup-.*\.exe$/d' SHA256SUMS.txt
+          sha256sum Lunifier-Setup-*.exe >> SHA256SUMS.txt
+          gh release upload v2.2.4 Lunifier-Setup-*.exe SHA256SUMS.txt --clobber
+          sed -i '/^\*\*Windows setup\*\*/d' original.md
+          {
+            echo '**Windows setup** — [Download the installer](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Setup-2.2.4.exe) or [setup without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Setup-2.2.4-nobtsync.exe). Setup downloads the .NET 10 Desktop Runtime from Microsoft only if missing. Windows may ask for administrator approval. For offline use, choose a portable ZIP below.'
+            echo
+            cat original.md
+          } > updated.md
+          gh release edit v2.2.4 --notes-file updated.md
