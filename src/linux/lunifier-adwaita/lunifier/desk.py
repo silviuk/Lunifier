@@ -10,6 +10,7 @@ from gi.repository import Adw, Gtk, GLib
 from .providers import providers, Tesmart, private_ip
 from .edge_detector import ScreenEdgeDetector
 from .display_input import DisplayInput
+from .bt_link import get_local_bluetooth_mac
 from .paired import PairedLink, entry, valid_peer, safe_text
 from .clipboard import ClipboardManager, CursorManager
 from .monitors import get_monitors, get_virtual_desktop_bounds
@@ -90,6 +91,14 @@ class Desk(Adw.ApplicationWindow):
         page.add(handoff)
         self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
         self.address.set_text(str(cfg.get("peer", "")))
+        local = Adw.ActionRow(title="Show this computer’s Bluetooth address", activatable=True)
+        def show_address(*_):
+            def lookup():
+                value = get_local_bluetooth_mac()
+                GLib.idle_add(local.set_subtitle, value or "Check Bluetooth settings.")
+            threading.Thread(target=lookup, daemon=True).start()
+        local.connect("activated", show_address)
+        handoff.add(local)
         handoff.add(self.address)
         self.remote = combo(handoff, "Other computer", channels)
         if "Other computer" not in cfg:
@@ -190,6 +199,7 @@ class Desk(Adw.ApplicationWindow):
         if not side:
             return False
         if side != "manual":
+            self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
             CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
@@ -200,8 +210,9 @@ class Desk(Adw.ApplicationWindow):
     def switch(self, backend, channel, edge="manual", ratio=0.5):
         peer = self.peer
         other = self.remote.get_selected() + 1
+        sharing = self.share
         def read():
-            if self.share and self.peer is peer:
+            if sharing and self.share and self.peer is peer:
                 return safe_text(ClipboardManager.get_text())
         def send():
             result = backend.send(channel)
@@ -233,6 +244,8 @@ class Desk(Adw.ApplicationWindow):
             self.detector = None
         mode = self.provider.get_selected()
         here = self.home.get_selected() + 1
+        self.provider.set_sensitive(not self.busy)
+        self.ip.set_sensitive(not self.busy)
         self.ip.set_visible(mode == 4)
         for n, row in enumerate(self.rows, 1):
             row.set_title(DisplayInput.names[n-1] if mode == 5 else f"Channel {n}")
@@ -257,7 +270,7 @@ class Desk(Adw.ApplicationWindow):
         self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
         allowed = bool(mapping) and mode < 3 and here not in mapping.values() and x11
         self.enabled.set_sensitive(allowed)
-        self.repeat.set_sensitive(allowed)
+        self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
             self.parked = None
         self.enabled.set_subtitle("Use the middle of a primary screen edge. With rearming off, this works once." if x11

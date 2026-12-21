@@ -50,6 +50,14 @@ sealed partial class PanelView {
         body.Children.Add(connection);
         body.Children.Add(copy);
         body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Both switches reset when you quit."));
+        var local=new Button {Content="Show this computer’s Bluetooth address"};
+        local.Click+=async (_,_)=>{
+            try {
+                var radio=await Windows.Devices.Bluetooth.BluetoothAdapter.GetDefaultAsync();
+                local.Content=radio==null ? "No Bluetooth adapter found" : BluetoothEndPoint.FormatMac(radio.BluetoothAddress);
+            } catch {local.Content="Check Bluetooth settings for this address.";}
+        };
+        body.Children.Add(local);
         address.TextChanged+=(_,_)=>Update();
         remote.SelectionChanged+=(_,_)=>Update();
         linkToggle.Toggled+=(_,_)=>Update();
@@ -97,6 +105,7 @@ sealed partial class PanelView {
         link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
             if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
             if(Entry(edge) is string entry) {
+                parked=null;
                 detector?.NotifySwitchedIn(entry);
                 CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
             }

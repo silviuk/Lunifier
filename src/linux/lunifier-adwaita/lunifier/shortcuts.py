@@ -4,7 +4,7 @@ from gi.repository import GLib
 
 class Shortcuts:
     def __init__(self, callback):
-        from Xlib import X, XK, display, error
+        from Xlib import X, XK, display
         self.display = display.Display()
         self.root = self.display.screen().root
         self.source = None

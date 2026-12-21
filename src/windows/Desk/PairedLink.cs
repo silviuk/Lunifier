@@ -49,6 +49,7 @@ public partial class BluetoothPeer
         using var stream=new NetworkStream(socket,false);
         using var reader=new StreamReader(stream,new UTF8Encoding(false,true),false);
         var line=new StringBuilder();
+        long nextProbe=0;
         while (_running) {
             int c=reader.Read();
             if(c<0)return;
@@ -61,7 +62,13 @@ public partial class BluetoothPeer
             line.Clear();
             if(doc.RootElement.TryGetProperty("type",out var type) &&
                 type.GetString() is "SWITCH_PROBE" or "SWITCH_READY" or "SWITCH_OUT")
+            {
+                if(type.GetString()=="SWITCH_PROBE") {
+                    if(Environment.TickCount64<nextProbe)continue;
+                    nextProbe=Environment.TickCount64+250;
+                }
                 ProcessMessage(doc.RootElement,socket);
+            }
         }
     }
 }

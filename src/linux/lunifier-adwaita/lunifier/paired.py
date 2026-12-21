@@ -4,6 +4,7 @@ import math
 import re
 import socket
 import threading
+import time
 from .bt_link import BluetoothLink
 
 
@@ -18,6 +19,8 @@ def safe_text(value):
 
 def entry(edge, ratio):
     if type(ratio) not in (int,float) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
+        return None
+    if not isinstance(edge, str):
         return None
     return {"left":"right", "right":"left", "top":"bottom", "bottom":"top", "manual":"manual"}.get(edge)
 
@@ -69,6 +72,7 @@ class PairedLink(BluetoothLink):
         conn.settimeout(1)
         self._set_active_conn(conn)
         try:
+            last_probe = -10.0
             buf = b""
             while not self.done.is_set():
                 try:
@@ -84,6 +88,12 @@ class PairedLink(BluetoothLink):
                         return
                     msg = json.loads(line.decode("utf-8"))
                     if isinstance(msg, dict) and msg.get("type") in ("SWITCH_OUT", "SWITCH_READY", "SWITCH_PROBE"):
+                        if msg["type"] == "SWITCH_OUT" and not entry(msg.get("exit_edge"), msg.get("ratio")):
+                            continue
+                        if msg["type"] == "SWITCH_PROBE":
+                            if type(msg.get("channel")) is not int or time.monotonic() - last_probe < 0.25:
+                                continue
+                            last_probe = time.monotonic()
                         self._process_message(msg, conn)
                 if len(buf) > 65536:
                     return

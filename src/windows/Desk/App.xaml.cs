@@ -77,7 +77,10 @@ sealed partial class PanelView
         }
         ip.Text="192.168.1.1";
         await Task.Delay(50);
-        if(!channels[0].IsEnabled || enabled.IsOn) throw new Exception();
+        if(!channels.All(b=>b.IsEnabled) || enabled.IsOn) throw new Exception();
+        provider.SelectedIndex=5;
+        await Task.Delay(50);
+        if(!channels.All(b=>b.IsEnabled) || enabled.IsEnabled || (string)channels[1].Content!="HDMI 1")throw new Exception();
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
     record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider,string Peer="",int Remote=1);
@@ -167,6 +170,7 @@ sealed partial class PanelView
         if(closed)return;
         Save();
         RefreshLink();
+        provider.IsEnabled=ip.IsEnabled=!busy;
         bool kvm=provider.SelectedIndex==4;
         ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
         for(int i=0;i<3;i++) {
@@ -177,7 +181,7 @@ sealed partial class PanelView
         var config=new AppConfig { MyChannel=home.SelectedIndex+1, TriggerEdge="", HoldDelayMs=(int)delay.Value };
         config.EdgeChannels=edges.ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex==0?(int?)null:x.Value.SelectedIndex);
         enabled.IsEnabled=provider.SelectedIndex<3 && config.EdgeChannels.Values.Any(v=>v!=null) && !config.EdgeChannels.Values.Contains(config.MyChannel);
-        repeat.IsEnabled=enabled.IsEnabled;
+        repeat.IsEnabled=enabled.IsEnabled && !busy;
         if(!enabled.IsEnabled) enabled.IsOn=false;
         if(!enabled.IsOn || busy)return;
         config.SetMonitorConfig("0",true,config.EdgeChannels);
@@ -212,13 +216,14 @@ sealed partial class PanelView
             finally {prompt=false;}
         }
         var link=peer;
+        bool sharing=share;
         bool success=false;
         await Run(async ()=>{
             var result=await backend.Send(channel);
             success=backend is Logitech {AllSent:true};
             if(!closed && link!=null && link==peer && backend is Logitech {AllSent:true} &&
                 remote.SelectedIndex+1==channel && link.IsConnected)
-                await Task.Run(()=>link.ConfirmSwitch(channel,edge,ratio,()=>ReadText(link)));
+                await Task.Run(()=>link.ConfirmSwitch(channel,edge,ratio,()=>sharing ? ReadText(link) : null));
             return result;
         });
         if(!success && !closed)enabled.IsOn=false;

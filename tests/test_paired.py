@@ -32,3 +32,31 @@ def test_paired_frames():
     peer._read(socket)
     peer._process_message.assert_called_once_with({"type":"SWITCH_READY"},socket)
     assert not peer.is_connected
+
+def test_end_to_end_motion_gates_text():
+    import json
+    a, b = PairedLink("A", MAC), PairedLink("B", MAC)
+    a.local_channel, b.local_channel = 1, 2
+    left, right = Mock(), Mock()
+    left.getpeername.return_value = right.getpeername.return_value = (MAC, 5)
+    a._set_active_conn(left)
+    b._set_active_conn(right)
+    moved = threading.Event()
+    ready = threading.Event()
+    b.movement = lambda: int(moved.is_set())
+    right.sendall.side_effect = lambda _: ready.set()
+    read, receive = Mock(return_value="test text"), Mock()
+    b.on_switch_received = receive
+    assert a.confirm_switch(2, "left", 0.25, read)
+    b._process_message(json.loads(left.sendall.call_args.args[0]),right)
+    read.assert_not_called()
+    moved.set()
+    assert ready.wait(1)
+    response = json.loads(right.sendall.call_args.args[0])
+    a._process_message(response, left)
+    a._process_message(response, left)
+    read.assert_called_once()
+    payload = json.loads(left.sendall.call_args.args[0])
+    b._process_message(payload, right)
+    b._process_message(payload, right)
+    receive.assert_called_once_with("left", 0.25, "test text")

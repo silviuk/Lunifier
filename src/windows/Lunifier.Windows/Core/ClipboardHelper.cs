@@ -33,6 +33,9 @@ namespace Lunifier.Windows.Core
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool GlobalUnlock(IntPtr hMem);
 
+        [DllImport("kernel32.dll")]
+        private static extern nuint GlobalSize(IntPtr handle);
+
         public static string GetText()
         {
             for (int attempt = 0; attempt < 5; attempt++)
@@ -49,7 +52,12 @@ namespace Lunifier.Windows.Core
                             {
                                 try
                                 {
-                                    return Marshal.PtrToStringUni(pData) ?? string.Empty;
+                                    var size=GlobalSize(hData)/2;
+                                    int limit=(int)Math.Min((ulong)size,4097UL);
+                                    for(int n=0;n<limit;n++)
+                                        if(Marshal.ReadInt16(pData,2*n)==0)
+                                            return Marshal.PtrToStringUni(pData,n) ?? string.Empty;
+                                    return string.Empty;
                                 }
                                 finally
                                 {
