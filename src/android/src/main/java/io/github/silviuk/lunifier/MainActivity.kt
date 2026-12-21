@@ -52,12 +52,16 @@ class MainActivity : ComponentActivity() {
                 var ip by rememberSaveable { mutableStateOf(prefs.getString("ip","") ?: "") }
                 var pending by remember { mutableIntStateOf(0) }
                 var busy by remember { mutableStateOf(false) }
-                var status by remember { mutableStateOf("Enter your KVM address to switch.") }
+                var status by remember { mutableStateOf("Choose a channel.") }
                 val scope = rememberCoroutineScope()
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
                         verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         Text("Lunifier",style=MaterialTheme.typography.headlineLarge)
+                        Text("TESmart · TCP 5000",style=MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(ip,{ ip=it; status="Choose a channel."; prefs.edit().putString("ip",it).apply() },label={Text("KVM address")},placeholder={Text("192.168.1.10")},
+                            enabled=!busy,singleLine=true,supportingText={ if(ip.isNotEmpty() && Desk.address(ip)==null) Text("Use a private IPv4 address.") },isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
+                        Text("Use a trusted network. Commands are unencrypted.",style=MaterialTheme.typography.bodyMedium)
                         Text("Your desk",style=MaterialTheme.typography.titleLarge)
                         for (i in 1..3) {
                             FilledTonalButton(onClick={ pending=i },enabled=!busy && Desk.address(ip)!=null,
@@ -65,14 +69,11 @@ class MainActivity : ComponentActivity() {
                                 Text("Switch to channel $i")
                             }
                         }
-                        Text(status)
+                        if (busy || Desk.address(ip)!=null) Text(status)
                         HorizontalDivider()
-                        Text("TESmart · TCP 5000",style=MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(ip,{ ip=it; prefs.edit().putString("ip",it).apply() },label={Text("KVM address")},placeholder={Text("192.168.1.10")},
-                            enabled=!busy,singleLine=true,isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
-                        Text("For compatible 8×1 switches on a trusted network. Commands are unencrypted. This remote does not control Logitech devices directly.",style=MaterialTheme.typography.bodyMedium)
+                        Text("For TESmart 8×1 switches. This remote cannot switch Logitech devices directly.",style=MaterialTheme.typography.bodyMedium)
                         Text("Appearance")
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+                        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                             listOf("System","Light","Dark").forEachIndexed { index,name ->
                                 FilterChip(selected=theme==index,onClick={ theme=index; prefs.edit().putInt("theme",index).apply() }, label={Text(name)})
                             }

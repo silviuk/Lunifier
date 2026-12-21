@@ -4,6 +4,8 @@
 
 # Lunifier
 
+**Trying 3.0?** [Start with the preview guide](docs/preview.md). The downloads and screenshots below are for stable 2.x.
+
 Move your mouse to the edge of the screen to switch your Logitech keyboard and mouse to another computer. Lunifier uses their Easy-Switch channels, so your computers don’t need to share a Wi-Fi or LAN connection.
 
 **Windows + Linux · Logitech Easy-Switch**

@@ -1,3 +1,7 @@
+import os
+import tempfile
+config = tempfile.TemporaryDirectory()
+os.environ["XDG_CONFIG_HOME"] = config.name
 from gi.repository import GLib
 from lunifier.desk import Adw, Desk
 app = Adw.Application(application_id="io.github.silviuk.Lunifier.Test")

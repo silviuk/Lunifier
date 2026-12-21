@@ -2,6 +2,7 @@ name: Lunifier 3 preview
 on:
   push:
     branches: ['3.0']
+    paths-ignore: ['docs/**', 'README.md']
 permissions:
   contents: read
 jobs:
@@ -25,7 +26,7 @@ jobs:
         with:
           name: android-debug
           path: src/android/build/outputs/apk/debug/*.apk
-      - run: sudo chmod 666 /dev/kvm
+      - run: sudo chown "$USER" /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -55,9 +56,21 @@ jobs:
         with:
           name: apple-preview
           path: src/apple/*.zip
-      - run: |
-          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,ds in json.load(sys.stdin)["devices"].items() if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
-          xcrun simctl bootstatus "$device" -b
+      - name: Check macOS launch in both appearances
+        run: |
+          for theme in Aqua DarkAqua; do
+            out/Build/Products/Debug/LunifierMac.app/Contents/MacOS/LunifierMac -NSAppearanceName "$theme" &
+            pid=$!
+            sleep 4
+            kill -0 "$pid"
+            kill "$pid"
+          done
+      - name: Check iPhone light and dark modes
+        timeout-minutes: 10
+        run: |
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device"
           xcrun simctl install "$device" out/Build/Products/Debug-iphonesimulator/Lunifier.app
           for theme in light dark; do
             xcrun simctl ui "$device" appearance "$theme"

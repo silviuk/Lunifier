@@ -2,7 +2,7 @@ import SwiftUI
 import Network
 
 @MainActor final class Switcher: ObservableObject {
-    @Published var status = "Enter the address printed in your KVM settings."
+    @Published var status = "Choose a channel."
     @Published var busy = false
     private var active: NWConnection?
     private var timeout: Task<Void, Never>?
@@ -62,6 +62,19 @@ struct DeskView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("KVM address", text: $ip, prompt: Text("192.168.1.10"))
+                        #if os(iOS)
+                        .keyboardType(.numbersAndPunctuation)
+                        #endif
+                        .disabled(control.busy)
+                        .onChange(of: ip) { _, _ in control.status = "Choose a channel." }
+                    if !ip.isEmpty && Desk.address(ip) == nil {
+                        Text("Use a private IPv4 address.").foregroundStyle(.secondary)
+                    }
+                } header: { Text("TESmart · TCP 5000") } footer: {
+                    Text("For compatible 8×1 switches on a trusted network. Commands are unencrypted. This remote does not control Logitech devices directly.")
+                }
                 Section("Your desk") {
                     ForEach(1...3, id: \.self) { i in
                         Button {
@@ -76,20 +89,8 @@ struct DeskView: View {
                             }.padding(.vertical, 9).contentShape(Rectangle())
                         }.disabled(Desk.address(ip) == nil || control.busy)
                     }
-                    Label(control.status, systemImage: control.busy ? "clock" : "info.circle")
+                    Label(Desk.address(ip) == nil ? "Enter your KVM address above." : control.status, systemImage: control.busy ? "clock" : "info.circle")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-                Section {
-                    TextField("KVM address", text: $ip, prompt: Text("192.168.1.10"))
-                        #if os(iOS)
-                        .keyboardType(.numbersAndPunctuation)
-                        #endif
-                        .disabled(control.busy)
-                    if !ip.isEmpty && Desk.address(ip) == nil {
-                        Text("Use a private IPv4 address.").foregroundStyle(.secondary)
-                    }
-                } header: { Text("TESmart · TCP 5000") } footer: {
-                    Text("For compatible 8×1 switches on a trusted network. Commands are unencrypted. This remote does not control Logitech devices directly.")
                 }
                 Picker("Appearance", selection: $theme) {
                     Text("System").tag(0)
