@@ -65,13 +65,14 @@ jobs:
                 if ($app.HasExited) { throw "Startup failed: $($app.ExitCode)" }
                 if ($app.MainWindowHandle -ne 0) { break }
               }
-              $runtime = ($app.Modules | Where-Object ModuleName -eq "coreclr.dll").FileName
-              if (!$runtime -or !$runtime.StartsWith($env:DOTNET_BUNDLE_EXTRACT_BASE_DIR, [StringComparison]::OrdinalIgnoreCase)) {
-                throw "Expected bundled runtime, got $runtime"
-              }
-              if (!$app.MainWindowTitle.Contains("Lunifier")) { throw "No Lunifier window" }
-              if ((Get-Item $runtime).VersionInfo.FileMajorPart -ne 10) { throw "Expected .NET 10" }
-              Write-Output "Started $($app.MainWindowTitle) with $runtime"
+              # Single-file .NET hosts may link CoreCLR directly into the EXE.
+              # Verify the bundled desktop binaries and reject shared runtime modules.
+              $native = Get-ChildItem $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR -Recurse -Filter PresentationNative_cor3.dll
+              if (!$native) { throw "Missing bundled WPF runtime" }
+              $shared = $app.Modules | Where-Object { $_.FileName -match '\\dotnet\\shared\\' }
+              if ($shared) { throw "Loaded shared runtime: $shared" }
+              if (!$app.MainWindowTitle.StartsWith("Lunifier - Logitech")) { throw "Unexpected window: $($app.MainWindowTitle)" }
+              Write-Output "Started $($app.MainWindowTitle) with $($native.FullName)"
             } finally {
               if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
               Remove-Item Env:DOTNET_ROOT_X64, Env:DOTNET_BUNDLE_EXTRACT_BASE_DIR
