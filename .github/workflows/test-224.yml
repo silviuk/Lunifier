@@ -48,9 +48,33 @@ jobs:
           foreach ($suffix in @("", "-nobtsync")) {
             $extra = @()
             if ($suffix) { $extra = @("-p:DefineConstants=NO_BTSYNC") }
-            dotnet publish src/windows/Lunifier.Windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true @extra -o "out$suffix"
+            dotnet publish src/windows/Lunifier.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true @extra -o "out$suffix"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            Compress-Archive "out$suffix/Lunifier.exe" "Lunifier-Windows-2.2.4$suffix-x64.zip"
+            $zip = "Lunifier-Windows-2.2.4$suffix-x64-portable.zip"
+            Compress-Archive "out$suffix/Lunifier.exe" $zip
+            Expand-Archive $zip "check$suffix"
+            # Check the shipped executable, including its native WPF dependencies.
+            $env:DOTNET_BUNDLE_EXTRACT_BASE_DIR = "$PWD/bundle$suffix"
+            $env:DOTNET_ROOT_X64 = "$PWD/empty"
+            $env:DOTNET_DISABLE_GUI_ERRORS = "1"
+            $app = Start-Process "check$suffix/Lunifier.exe" -ArgumentList "--gui" -PassThru
+            try {
+              for ($i = 0; $i -lt 60; $i++) {
+                Start-Sleep -Milliseconds 500
+                $app.Refresh()
+                if ($app.HasExited) { throw "Startup failed: $($app.ExitCode)" }
+                if ($app.MainWindowHandle -ne 0) { break }
+              }
+              $runtime = ($app.Modules | Where-Object ModuleName -eq "coreclr.dll").FileName
+              if (!$runtime -or !$runtime.StartsWith($env:DOTNET_BUNDLE_EXTRACT_BASE_DIR, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Expected bundled runtime, got $runtime"
+              }
+              if (!$app.MainWindowTitle.Contains("Lunifier")) { throw "No Lunifier window" }
+              Write-Output "Started $($app.MainWindowTitle) with $runtime"
+            } finally {
+              if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
+              Remove-Item Env:DOTNET_ROOT_X64, Env:DOTNET_BUNDLE_EXTRACT_BASE_DIR
+            }
           }
       - uses: actions/upload-artifact@v4
         with:
@@ -68,9 +92,20 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha256sum *.deb *.tar.gz *.zip > SHA256SUMS.txt
-          gh release create v2.2.4 *.deb *.tar.gz *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Lunifier 2.2.4 — Windows and Linux test build" --notes "Test build for Bolt detection, identical receivers, Solaar channel selection and safer handoffs. Windows x64 requires .NET 9 Desktop Runtime. Choose the standard edition on both computers for Bluetooth sync. After crossing an edge, keep moving the mouse on the destination within two seconds. Clipboard and cursor sync wait for movement on the requested channel. Older versions can still switch hardware but cannot confirm the handoff. The nobtsync editions disable peer sync.
-
-          Linux uses active-session access for supported devices. Reconnect your receiver after upgrading. Check for custom legacy 99-logitech-hidpp.rules if permissions behave unexpectedly.
-
-          Please test channels 1, 2 and 3 in both directions. Check that offline devices and partial failures leave the remote clipboard unchanged. Physical Bolt validation is still pending. No Store or package feed updates."
+          set -euo pipefail
+          export GH_REPO="$GITHUB_REPOSITORY"
+          test "$(gh release view v2.2.4 --json isPrerelease -q .isPrerelease)" = true
+          gh release view v2.2.4 --json body -q .body > original.md
+          gh release download v2.2.4 -p SHA256SUMS.txt
+          sed -i '/-portable.zip$/d' SHA256SUMS.txt
+          sha256sum *-portable.zip >> SHA256SUMS.txt
+          gh release upload v2.2.4 *-portable.zip SHA256SUMS.txt --clobber
+          sed 's/Windows x64 requires .NET 9 Desktop Runtime./The original smaller Windows ZIPs require .NET 9 Desktop Runtime./' original.md > notes.md
+          if ! grep -q 'x64-portable.zip' notes.md; then
+            {
+              echo '**Windows users** — Download [the portable ZIP](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-x64-portable.zip) or [portable without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-nobtsync-x64-portable.zip). Extract and run Lunifier.exe. Both include the .NET runtime.'
+              echo
+              cat notes.md
+            } > updated.md
+            gh release edit v2.2.4 --notes-file updated.md
+          fi
