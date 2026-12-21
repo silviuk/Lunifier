@@ -1,0 +1,157 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Automation;
+using Lunifier.Windows.Config;
+using Lunifier.Windows.Core;
+using System.Text.Json;
+
+namespace Desk;
+
+public partial class App : Application
+{
+    private Window? window;
+    public App() => InitializeComponent();
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    {
+        window = new Window { Title = "Lunifier 3 · Preview", SystemBackdrop = new MicaBackdrop() };
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(750,850));
+        var view = new PanelView();
+        window.Content = view.Root;
+        window.Closed += (_,_) => view.Stop();
+        window.Activate();
+    }
+}
+
+sealed class PanelView
+{
+    public ScrollViewer Root { get; } = new();
+    readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
+    readonly TextBlock status = Label("Choose a connection and find your devices.");
+    readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
+    readonly ComboBox provider = Choice("Connection", ["Logitech · all receivers", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"]);
+    readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
+    readonly ComboBox theme = Choice("Appearance", ["System","Light","Dark"]);
+    readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=150, Maximum=1500, StepFrequency=50,Value=350 };
+    readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
+    readonly Dictionary<string,ComboBox> edges = new();
+    readonly List<Button> channels = new();
+    readonly HidppEngine engine = new();
+    EdgeDetector? detector;
+    bool busy;
+    static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider);
+
+    static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+    static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
+    void Heading(string text, int size) {
+        var label=Label(text);
+        label.FontSize=size;
+        label.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
+        body.Children.Add(label);
+    }
+    public PanelView()
+    {
+        Root.Content=body;
+        Heading("Your desk",32);
+        body.Children.Add(Label("Pair each computer to its own channel. Switching can move your keyboard and mouse away from this screen."));
+        var grid=new Grid {ColumnSpacing=12};
+        for(int i=1;i<=3;i++) {
+            int channel=i;
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            var button=new Button {HorizontalAlignment=HorizontalAlignment.Stretch, MinHeight=76};
+            button.Click+=async (_,_)=> await Switch(channel,true);
+            Grid.SetColumn(button,i-1);
+            grid.Children.Add(button);
+            channels.Add(button);
+        }
+        body.Children.Add(grid);
+        body.Children.Add(status);
+        AutomationProperties.SetLiveSetting(status,Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        Heading("Devices",21);
+        body.Children.Add(provider);
+        body.Children.Add(ip);
+        var scan=new Button {Content="Check devices"};
+        scan.Click+=async (_,_)=>await Run(()=>Backend().Discover());
+        body.Children.Add(scan);
+        Heading("Screen edges",21);
+        body.Children.Add(home);
+        var layout=new Grid {ColumnSpacing=10,RowSpacing=10};
+        for(int i=0;i<2;i++){layout.ColumnDefinitions.Add(new()); layout.RowDefinitions.Add(new(){Height=GridLength.Auto});}
+        foreach(var edge in new[]{"Left","Right","Top","Bottom"}) {
+            var c=Choice(edge,["Off","Channel 1","Channel 2","Channel 3"]);
+            Grid.SetColumn(c,edges.Count%2); Grid.SetRow(c,edges.Count/2);
+            layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
+        }
+        body.Children.Add(layout);
+        body.Children.Add(delay);
+        body.Children.Add(enabled);
+        body.Children.Add(theme);
+        try {
+            if(File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
+                home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
+                delay.Value=Math.Clamp(p.Delay,150,1500);ip.Text=p.Address??"";
+                provider.SelectedIndex=Math.Clamp(p.Provider,0,4);
+                foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
+            }
+        } catch {status.Text="Couldn’t load the preview settings.";}
+        foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
+        theme.SelectionChanged+=(_,_)=>Save();
+        ip.TextChanged+=(_,_)=>Update();
+        delay.ValueChanged+=(_,_)=>Update();
+        enabled.Toggled+=(_,_)=>Update();
+        Update();
+    }
+    IProvider Backend() => provider.SelectedIndex switch {
+        1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),
+        3=>new Huawei(),4=>new Tesmart(ip.Text),_=>new Logitech(engine,null)
+    };
+    void Save() {
+        Root.RequestedTheme=(ElementTheme)theme.SelectedIndex;
+        try {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex)));
+        } catch {status.Text="Couldn’t save your layout.";}
+    }
+    public void Stop() { detector?.Stop(); detector=null; }
+    void Update() {
+        Stop();
+        Save();
+        bool kvm=provider.SelectedIndex==4;
+        ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
+        for(int i=0;i<3;i++) {
+            bool here=i==home.SelectedIndex;
+            channels[i].Content=here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
+            channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3 && (!kvm || Tesmart.Valid(ip.Text));
+        }
+        var config=new AppConfig { MyChannel=home.SelectedIndex+1, TriggerEdge="", HoldDelayMs=(int)delay.Value };
+        config.EdgeChannels=edges.ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex==0?(int?)null:x.Value.SelectedIndex);
+        enabled.IsEnabled=provider.SelectedIndex<3 && config.EdgeChannels.Values.Any(v=>v!=null) && !config.EdgeChannels.Values.Contains(config.MyChannel);
+        if(!enabled.IsEnabled) enabled.IsOn=false;
+        if(!enabled.IsOn || busy)return;
+        var current=new EdgeDetector(config);
+        current.OnTriggerCallback=(_,_,_,_,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
+            if(current==detector)await Switch(ch,false);
+        });
+        detector=current;
+        detector.Start();
+    }
+    async Task Run(Func<Task<string>> operation) {
+        if(busy)return;
+        busy=true; Update(); status.Text="Working…";
+        try {status.Text=await operation();}
+        catch(Exception ex){status.Text="Couldn’t complete the request. "+ex.Message;}
+        finally {busy=false;Update();}
+    }
+    async Task Switch(int channel,bool manual) {
+        if(busy || channel==home.SelectedIndex+1 || provider.SelectedIndex==3)return;
+        var backend=Backend();
+        if(manual) {
+            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",
+                Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
+            if(await ask.ShowAsync()!=ContentDialogResult.Primary)return;
+        }
+        await Run(()=>backend.Send(channel));
+    }
+}

@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <UseWinUI>true</UseWinUI>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Version>3.0.0-preview.1</Version>
+    <AssemblyName>Lunifier3</AssemblyName>
+    <ApplicationIcon>../Lunifier.Windows/Resources/icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <Compile Include="../Lunifier.Windows/Core/AppLogger.cs" Link="Core/AppLogger.cs" />
+    <Compile Include="../Lunifier.Windows/Core/HidppEngine.cs" Link="Core/HidppEngine.cs" />
+    <Compile Include="../Lunifier.Windows/Core/EdgeDetector.cs" Link="Core/EdgeDetector.cs" />
+    <Compile Include="../Lunifier.Windows/Core/MonitorManager.cs" Link="Core/MonitorManager.cs" />
+    <Compile Include="../Lunifier.Windows/Config/AppConfig.cs" Link="Config/AppConfig.cs"/>
+  </ItemGroup>
+</Project>

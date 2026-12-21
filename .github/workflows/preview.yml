@@ -42,3 +42,30 @@ jobs:
         with:
           name: apple-preview
           path: src/apple/*.zip
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet run --project tests/windows -c Release
+      - run: dotnet publish src/windows/Desk -c Release -r win-x64 --self-contained true -o preview
+      - shell: pwsh
+        run: |
+          $p = Start-Process preview/Lunifier3.exe -PassThru
+          try {
+            for ($n=0;$n -lt 50;$n++) {
+              Start-Sleep -Milliseconds 400
+              $p.Refresh()
+              if ($p.HasExited) {throw "Startup failed: $($p.ExitCode)"}
+              if ($p.MainWindowTitle.StartsWith("Lunifier 3")) {break}
+            }
+            if (!$p.MainWindowTitle.StartsWith("Lunifier 3")) {throw "Missing preview window"}
+          } finally {
+            if (!$p.HasExited) {$p.Kill()}
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinUI-x64
+          path: preview
