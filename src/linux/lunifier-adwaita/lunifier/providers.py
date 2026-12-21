@@ -1,8 +1,13 @@
 """Opt-in desktop providers. No network discovery or guessed feature writes."""
 import ipaddress
 import socket
+import fcntl
+import os
+import select
+import struct
+import time
 from pathlib import Path
-from .hidpp import HIDPPMaster, TransportType, LOGITECH_VID
+from .hidpp import HIDPPMaster, TransportType, LOGITECH_VID, PIDS_BOLT, PIDS_UNIFYING, PIDS_LIGHTSPEED
 
 
 def private_ip(value):
@@ -53,6 +58,26 @@ class Huawei:
         raise ValueError("Huawei control is disabled.")
 
 
+def verify(fd, device):
+    # HIDIOCGRAWINFO returns the bus, vendor and product on this open handle.
+    _, vendor, product = struct.unpack("=IHH", fcntl.ioctl(fd, 0x80084803, bytes(8)))
+    expected = {TransportType.BOLT: PIDS_BOLT, TransportType.UNIFYING: PIDS_UNIFYING,
+                TransportType.LIGHTSPEED: PIDS_LIGHTSPEED}.get(device.transport, {device.pid})
+    if vendor != LOGITECH_VID or product not in expected:
+        return False
+    query = bytes((0x11, device.device_index, 0, 0x0d, 0x18, 0x14)) + bytes(14)
+    if os.write(fd, query) != len(query):
+        return False
+    deadline = time.monotonic() + 0.5
+    while (remaining := deadline - time.monotonic()) > 0 and select.select([fd], [], [], remaining)[0]:
+        reply = os.read(fd, 64)
+        if not reply:
+            break
+        if len(reply) == 20 and reply[:4] == query[:4]:
+            return reply[4] == device.change_host_feature_index
+    return False
+
+
 class Logitech:
     def __init__(self, engine, transport=None):
         self.engine, self.transport = engine, transport
@@ -75,7 +100,6 @@ class Logitech:
                          for d in self.devices()) or "No devices found. Check pairing or reconnect your receiver."
 
     def send(self, channel):
-        import os
         packet(channel)
         results = []
         for d in self.devices():
@@ -83,9 +107,12 @@ class Logitech:
             if self.ready(d):
                 buf = bytes((0x11, d.device_index, d.change_host_feature_index, 0x10, channel-1)) + bytes(15)
                 try:
-                    fd = os.open(d.path, os.O_WRONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+                    fd = os.open(d.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
                     try:
-                        status = "Sent" if os.write(fd, buf) == len(buf) else "Incomplete write"
+                        if verify(fd, d):
+                            status = "Sent" if os.write(fd, buf) == len(buf) else "Incomplete write"
+                        else:
+                            status = "Skipped (device changed or asleep)"
                     finally:
                         os.close(fd)
                 except PermissionError:

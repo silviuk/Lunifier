@@ -20,7 +20,7 @@ public partial class App : Application
         window.Content = view.Root;
         if (PanelView.Testing) view.Root.Loaded += async (_,_) => {
             try { await view.Check(); Environment.Exit(0); }
-            catch { Environment.Exit(1); }
+            catch (Exception ex) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Environment.Exit(1); }
         };
         window.Closed += (_,_) => view.Stop();
         window.Activate();
@@ -53,10 +53,11 @@ sealed class PanelView
         foreach(var mode in new[]{2,1,0}) {
             theme.SelectedIndex=mode;
             await Task.Delay(150);
-            if(mode!=0 && Root.ActualTheme!=(ElementTheme)mode) throw new Exception();
+            if(mode!=0 && Root.ActualTheme!=(ElementTheme)mode) throw new Exception($"Theme {mode}: {Root.ActualTheme}");
         }
         for(int i=0;i<3;i++) {
             home.SelectedIndex=i;
+            await Task.Delay(50);
             if(channels.Where((b,j)=>b.IsEnabled!=(j!=i)).Any()) throw new Exception();
             if(!Tesmart.Packet(i+1).SequenceEqual(new byte[]{170,187,3,1,(byte)(i+1),238})) throw new Exception();
         }
@@ -65,9 +66,11 @@ sealed class PanelView
         provider.SelectedIndex=4;
         foreach(var address in new[]{"8.8.8.8","127.0.0.1","localhost","172.32.0.1","10.0.0.255","10.0.0.0"}) {
             ip.Text=address;
+            await Task.Delay(50);
             if(channels.Any(b=>b.IsEnabled)) throw new Exception();
         }
         ip.Text="192.168.1.1";
+        await Task.Delay(50);
         if(!channels[0].IsEnabled || enabled.IsOn) throw new Exception();
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");

@@ -83,7 +83,7 @@ jobs:
       - shell: pwsh
         run: |
           $check = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -ArgumentList --smoke -PassThru
-          if (!$check.WaitForExit(30000) -or $check.ExitCode -ne 0) {throw "Theme or device checks failed"}
+          if (!$check.WaitForExit(30000) -or $check.ExitCode -ne 0) {Get-Content preview/smoke-error.txt -ErrorAction SilentlyContinue; throw "Theme or device checks failed $($check.ExitCode)"}
           $p = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -PassThru
           try {
             for ($n=0;$n -lt 50;$n++) {
