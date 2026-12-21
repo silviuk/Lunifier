@@ -47,12 +47,32 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import base64, os, subprocess
-          key = os.environ["GPG_PRIVATE_KEY"].strip().encode()
-          if b"-----BEGIN PGP" not in key:
+          key = os.environ["GPG_PRIVATE_KEY"].strip().strip('"').encode()
+          header = b"-----BEGIN PGP PRIVATE KEY BLOCK-----"
+          footer = b"-----END PGP PRIVATE KEY BLOCK-----"
+          for _ in range(2):
+              if header in key or not key.isascii():
+                  break
               key = base64.b64decode(b"".join(key.split()), validate=True)
-          if b"-----BEGIN PGP" in key:
-              key = key.replace(b"\\n", b"\n").replace(b"\r", b"").strip() + b"\n"
-          subprocess.run(["gpg", "--batch", "--import"], input=key, check=True)
+          if key.startswith((b"\xff\xfe", b"\xfe\xff")):
+              key = key.decode("utf-16").encode()
+          if header in key:
+              if footer not in key:
+                  raise SystemExit("Incomplete APT key. Replace APT_GPG_PRIVATE_KEY.")
+              payload = key.split(header, 1)[1].split(footer, 1)[0]
+              payload = payload.replace(b"\\r", b"").replace(b"\\n", b"\n").replace(b"\r", b"")
+              lines = [line.strip() for line in payload.splitlines() if b":" not in line]
+              data = b"".join(b"".join(lines).split())
+              checksum = b""
+              if len(data) % 4 == 1 and data[-5:-4] == b"=":
+                  data, checksum = data[:-5], data[-5:] + b"\n"
+              wrapped = b"\n".join(data[i:i+64] for i in range(0, len(data), 64))
+              key = header + b"\n\n" + wrapped + b"\n" + checksum + footer + b"\n"
+          if not key:
+              raise SystemExit("Missing APT signing key.")
+          result = subprocess.run(["gpg", "--batch", "--import"], input=key, capture_output=True)
+          if result.returncode:
+              raise SystemExit("APT signing key import failed. Check the exported secret key.")
           PY
           gpg --list-secret-keys --with-colons | grep -q '^sec:'
 
