@@ -1,6 +1,7 @@
 param (
     [string]$version = "2.2.5",
     [switch]$NoBtSync,
+    [switch]$Preview3,
     [switch]$InstallerOnly,
     [switch]$TestRuntimeDownload
 )
@@ -9,7 +10,8 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = (Get-Item $scriptDir).Parent.FullName
 $distDir = Join-Path $rootDir "dist"
-$targetDirName = if ($NoBtSync) { "windows-nobtsync" } else { "windows" }
+if ($Preview3 -and $NoBtSync) { throw "Select No Sync during preview setup" }
+$targetDirName = if ($Preview3) { "preview3" } elseif ($NoBtSync) { "windows-nobtsync" } else { "windows" }
 $distWindowsDir = Join-Path $distDir $targetDirName
 $editionName = if ($NoBtSync) { "No-BtSync Edition" } else { "Standard Edition" }
 $fileSuffix = if ($NoBtSync) { "-nobtsync" } else { "" }
@@ -25,6 +27,9 @@ $dotnetExe = (Get-Command dotnet -CommandType Application | Select-Object -First
 
 $csprojPath = Join-Path $rootDir "src\windows\Lunifier.Windows\Lunifier.Windows.csproj"
 $buildArgs = @("publish", "-c", "Release", $csprojPath, "-r", "win-x64", "-p:PublishSingleFile=true")
+if ($Preview3) {
+    $buildArgs = @("publish", "-c", "Release", (Join-Path $rootDir "src/windows/Desk"), "-r", "win-x64")
+}
 if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
@@ -78,6 +83,7 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 $hash = (Get-FileHash $runtime -Algorithm SHA256).Hash
 $defines = @("/DMyAppVersion=$version", "/DSourceDir=$setupDir", "/DRuntimeUrl=$url", "/DRuntimeHash=$hash")
+if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3 Preview") }
 & $isccExe /Q @defines "/DOutputBaseFilename=$outBase" $issPath
 if ($LASTEXITCODE) { throw 'Setup compilation failed' }
 if ($TestRuntimeDownload) {

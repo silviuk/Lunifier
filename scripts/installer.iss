@@ -7,7 +7,11 @@
 #endif
 #define MyAppPublisher "silviuk"
 #define MyAppURL "https://github.com/silviuk/Lunifier"
+#ifdef Preview3
+#define MyAppExeName "Lunifier3.exe"
+#else
 #define MyAppExeName "Lunifier.exe"
+#endif
 #ifndef OutputBaseFilename
 #define OutputBaseFilename "Lunifier-Setup-" + MyAppVersion
 #endif
@@ -16,7 +20,11 @@
 #endif
 
 [Setup]
+#ifdef Preview3
+AppId=Lunifier3Preview
+#else
 AppId={{6B5A137D-D980-4D5E-A430-8C846FA6A512}
+#endif
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -49,16 +57,31 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+#ifdef Preview3
+Name: "nosync"; Description: "Disable Bluetooth sync"; Flags: unchecked
+#else
 Name: "startupicon"; Description: "Start Lunifier automatically when Windows starts"; GroupDescription: "Windows Integration:"
+#endif
 
 [Files]
+#ifdef Preview3
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "no-btsync"; DestDir: "{app}"; Tasks: nosync; Flags: ignoreversion
+[InstallDelete]
+Type: files; Name: "{app}\no-btsync"
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Lunifier3Preview"; Flags: uninsdeletevalue
+#else
 Source: "{#SourceDir}\Lunifier.exe"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\{cm:UninstallProgram,{#MyAppName}}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+#ifndef Preview3
 Name: "{autostartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Tasks: startupicon
+#endif
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
