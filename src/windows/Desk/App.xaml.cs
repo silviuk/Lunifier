@@ -22,12 +22,13 @@ public partial class App : Application
             try { await view.Check(); Environment.Exit(0); }
             catch (Exception ex) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Environment.Exit(1); }
         };
-        window.Closed += (_,_) => view.Stop();
+        if(!PanelView.Testing) view.Attach(window);
+        window.Closed += (_,_) => view.Close();
         window.Activate();
     }
 }
 
-sealed class PanelView
+sealed partial class PanelView
 {
     public ScrollViewer Root { get; } = new();
     readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
@@ -45,6 +46,8 @@ sealed class PanelView
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
+        if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
+        if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         var reply=new byte[20];
         reply[0]=17; reply[1]=2; reply[3]=13; reply[4]=8;
         if(!HidppEngine.Matches(reply,20,2) || HidppEngine.Matches(reply,20,1) || HidppEngine.Matches(reply,4,2)) throw new Exception();
@@ -74,7 +77,7 @@ sealed class PanelView
         if(!channels[0].IsEnabled || enabled.IsOn) throw new Exception();
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider,string Peer="",int Remote=1);
 
     static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
@@ -121,10 +124,12 @@ sealed class PanelView
         body.Children.Add(delay);
         body.Children.Add(enabled);
         body.Children.Add(Label("Turn this back on after each switch. Use the middle of an edge on your primary screen."));
+        AddLink();
         Heading("Appearance",21);
         body.Children.Add(theme);
         try {
             if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
+                address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
                 delay.Value=Math.Clamp(p.Delay,150,1500);ip.Text=p.Address??"";
                 provider.SelectedIndex=Math.Clamp(p.Provider,0,4);
@@ -148,13 +153,15 @@ sealed class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex,address.Text,remote.SelectedIndex)));
         } catch {status.Text="Couldn’t save your layout.";}
     }
     public void Stop() { detector?.Stop(); detector=null; }
     void Update() {
         Stop();
+        if(closed)return;
         Save();
+        RefreshLink();
         bool kvm=provider.SelectedIndex==4;
         ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
         for(int i=0;i<3;i++) {
@@ -169,28 +176,38 @@ sealed class PanelView
         if(!enabled.IsOn || busy)return;
         config.SetMonitorConfig("0",true,config.EdgeChannels);
         var current=new EdgeDetector(config);
-        current.OnTriggerCallback=(edge,_,_,_,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) await Switch(target,false);
+        current.OnTriggerCallback=(edge,_,_,ratio,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
+            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) await Switch(target,false,edge,ratio);
         });
         detector=current;
         detector.Start();
     }
     async Task Run(Func<Task<string>> operation) {
-        if(busy)return;
+        if(busy || closed)return;
         busy=true; Update(); status.Text="Working…";
         try {status.Text=await operation();}
         catch(Exception ex){status.Text="Couldn’t complete the request. "+ex.Message;}
         finally {busy=false;Update();}
     }
-    async Task Switch(int channel,bool manual) {
+    async Task Switch(int channel,bool manual,string edge="manual",double ratio=0.5) {
+        if(prompt || closed || !channels[channel-1].IsEnabled)return;
         if(busy || channel==home.SelectedIndex+1 || provider.SelectedIndex==3)return;
         enabled.IsOn=false;
         var backend=Backend();
         if(manual) {
             var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",
                 Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
-            if(await ask.ShowAsync()!=ContentDialogResult.Primary)return;
+            prompt=true;
+            try { if(await ask.ShowAsync()!=ContentDialogResult.Primary)return; }
+            finally {prompt=false;}
         }
-        await Run(()=>backend.Send(channel));
+        var link=peer;
+        await Run(async ()=>{
+            var result=await backend.Send(channel);
+            if(!closed && link!=null && link==peer && backend is Logitech {AllSent:true} &&
+                remote.SelectedIndex+1==channel && link.IsConnected)
+                await Task.Run(()=>link.ConfirmSwitch(channel,edge,ratio,()=>ReadText(link)));
+            return result;
+        });
     }
 }

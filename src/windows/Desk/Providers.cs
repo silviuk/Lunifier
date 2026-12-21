@@ -17,17 +17,21 @@ sealed class Logitech(HidppEngine engine, TransportType? filter) : IProvider
         .Where(d => d.Vid == HidppEngine.LogitechVid && (filter == null || d.Transport == filter)
                     && d.Transport != TransportType.GenericHid).ToArray();
 
+    public bool AllSent { get; private set; }
     public Task<string> Discover() => Request(null);
     public Task<string> Send(int channel) => Request(channel);
     Task<string> Request(int? channel) => Task.Run(async () => {
         var devices = Scan();
         if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
         var results = new List<string>();
+        bool sent = channel.HasValue;
         foreach (var device in devices) {
             var slot = device.IsReceiver ? $" · slot {device.DeviceIndex}" : "";
             var result = await HidppEngine.VerifiedRequest(device,channel);
+            sent &= result == "Sent";
             results.Add($"{device.Name} · {device.Transport}{slot} · {result}");
         }
+        AllSent = sent;
         return string.Join("\n", results);
     });
 }

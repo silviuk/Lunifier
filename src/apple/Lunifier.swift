@@ -166,7 +166,7 @@ struct DeskView: View {
                 asking = true
             }
             #else
-            .userActivity(activity, element: offered) { activity, channel in
+            .userActivity(activity, element: offered) { channel, activity in
                 activity.title = "Switch Logitech receiver"
                 activity.userInfo = ["channel": channel]
                 activity.isEligibleForHandoff = true

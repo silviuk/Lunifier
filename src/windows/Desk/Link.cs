@@ -1,0 +1,113 @@
+using Lunifier.Windows.Config;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Lunifier.Windows.Core;
+using System.Text.RegularExpressions;
+
+namespace Desk;
+
+sealed partial class PanelView {
+    bool prompt, closed;
+    Desktop? desktop;
+    volatile BluetoothPeer? peer;
+    EdgeDetector? tracker;
+    volatile bool share;
+    readonly TextBox address = new() { Header="Other computer’s Bluetooth address", PlaceholderText="10:23:45:67:89:AB", MaxLength=17 };
+    readonly ComboBox remote = Choice("Other computer",["Channel 1","Channel 2","Channel 3"]);
+    readonly ToggleSwitch linkToggle = new() { Header="Align cursor over Bluetooth" };
+    readonly ToggleSwitch copy = new() { Header="Share plain text after switching" };
+    readonly TextBlock connection = Label("");
+    static bool ValidPeer(string mac) => Regex.IsMatch(mac,@"\A(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\z")
+        && BluetoothEndPoint.ParseMac(mac) is > 0 and < 0xffffffffffff;
+    static string? Entry(string edge) => edge switch {
+        "left"=>"right", "right"=>"left","top"=>"bottom","bottom"=>"top",_=>null
+    };
+    static string? SafeText(string? value) => value is { Length: >0 and <=4096 } && !value.Contains('\0') ? value : null;
+    string? ReadText(BluetoothPeer source) => share && source==peer ? SafeText(ClipboardHelper.GetText()) : null;
+
+    public void Attach(Window window) {
+        desktop=new Desktop(window,async channel=>await Switch(channel,true));
+        var hotkeys=new ToggleSwitch { Header="Global shortcuts · Ctrl + Alt + 1, 2, 3" };
+        hotkeys.Toggled+=(_,_)=>{
+            if(!desktop.Shortcuts(hotkeys.IsOn)) {
+                hotkeys.IsOn=false;
+                status.Text="Shortcut unavailable. Another app may already use it.";
+            }
+        };
+        body.Children.Add(hotkeys);
+        var hide=new Button {Content="Hide in system tray",IsEnabled=desktop.Available};
+        hide.Click+=(_,_)=>window.AppWindow.Hide();
+        body.Children.Add(hide);
+    }
+
+    void AddLink() {
+        Heading("Bluetooth handoff",21);
+        body.Children.Add(Label("Pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
+        remote.SelectedIndex=1;
+        body.Children.Add(address);
+        body.Children.Add(remote);
+        body.Children.Add(linkToggle);
+        body.Children.Add(connection);
+        body.Children.Add(copy);
+        body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Both switches reset when you quit."));
+        address.TextChanged+=(_,_)=>Update();
+        remote.SelectionChanged+=(_,_)=>Update();
+        linkToggle.Toggled+=(_,_)=>Update();
+        copy.Toggled+=(_,_)=>share=copy.IsOn;
+    }
+
+    void Disconnect() {
+        var old=peer;
+        peer=null;
+        share=false;
+        copy.IsOn=false;
+        tracker?.Stop();
+        tracker=null;
+        old?.Stop();
+    }
+    public void Close() {
+        closed=true;
+        Stop();
+        Disconnect();
+        desktop?.Dispose();
+    }
+    void RefreshLink() {
+        bool valid=provider.SelectedIndex<3 && ValidPeer(address.Text) && home.SelectedIndex!=remote.SelectedIndex;
+        linkToggle.IsEnabled=valid && !Testing;
+        if(!valid)linkToggle.IsOn=false;
+        bool active=linkToggle.IsOn && linkToggle.IsEnabled;
+        address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
+        copy.IsEnabled=active;
+        if(!active) {
+            Disconnect();
+            connection.Text=valid ? "Ready to connect" : "Choose Logitech, a paired address and two different channels.";
+            return;
+        }
+        if(peer!=null)return;
+        var link=new BluetoothPeer(Environment.MachineName,address.Text) { LocalChannel=home.SelectedIndex+1 };
+        peer=link;
+        var motion=new EdgeDetector(new AppConfig {TriggerEdge=""});
+        tracker=motion;
+        motion.Start();
+        link.Movement=()=>motion.LastMovement;
+        connection.Text="Waiting for the other computer…";
+        link.OnPeerStatusChanged=ok=>Root.DispatcherQueue.TryEnqueue(()=>{
+            if(peer==link)connection.Text=ok?"Connected":"Waiting for the other computer…";
+        });
+        link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
+            if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
+            if(Entry(edge) is string entry) {
+                detector?.NotifySwitchedIn(entry);
+                CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
+            }
+            if(share && SafeText(text) is string safe) {
+                try {
+                    var data=new Windows.ApplicationModel.DataTransfer.DataPackage();
+                    data.SetText(safe);
+                    Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+                } catch {connection.Text="Couldn’t update clipboard.";}
+            }
+        });
+        link.StartPaired(remote.SelectedIndex+1);
+    }
+}

@@ -10,13 +10,15 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.0.0-preview.1</Version>
+    <Version>3.0.0-preview.2</Version>
     <AssemblyName>Lunifier3</AssemblyName>
     <ApplicationIcon>../Lunifier.Windows/Resources/icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <Compile Include="../Lunifier.Windows/Core/BluetoothPeer.cs" Link="Core/BluetoothPeer.cs" />
+    <Compile Include="../Lunifier.Windows/Core/ClipboardHelper.cs" Link="Core/ClipboardHelper.cs" />
     <Compile Include="../Lunifier.Windows/Core/AppLogger.cs" Link="Core/AppLogger.cs" />
     <Compile Include="../Lunifier.Windows/Core/HidppEngine.cs" Link="Core/HidppEngine.cs" />
     <Compile Include="../Lunifier.Windows/Core/EdgeDetector.cs" Link="Core/EdgeDetector.cs" />

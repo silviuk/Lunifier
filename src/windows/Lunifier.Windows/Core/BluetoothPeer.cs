@@ -75,7 +75,7 @@ namespace Lunifier.Windows.Core
         }
     }
 
-    public class BluetoothPeer
+    public partial class BluetoothPeer
     {
         private const AddressFamily AF_BTH = (AddressFamily)32;
         private const ProtocolType BTHPROTO_RFCOMM = (ProtocolType)3;
@@ -134,7 +134,7 @@ namespace Lunifier.Windows.Core
             return string.Empty;
         }
 
-        private bool _running;
+        private volatile bool _running;
         private bool _isConnected;
         private Socket? _serverSocket;
         private Socket? _activeConnection;
