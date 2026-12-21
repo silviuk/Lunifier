@@ -44,14 +44,17 @@ jobs:
           GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
           GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
-          if [ -z "$GPG_PRIVATE_KEY" ]; then
-            echo "::warning::APT_GPG_PRIVATE_KEY secret is not configured in this repository. The APT repository Release file will not be signed with GPG."
-            echo "has_gpg=false" >> $GITHUB_OUTPUT
-          else
-            echo "$GPG_PRIVATE_KEY" | gpg --batch --yes --import
-            echo "has_gpg=true" >> $GITHUB_OUTPUT
-            echo "Successfully imported GPG private key for signing."
-          fi
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, os, subprocess
+          key = os.environ["GPG_PRIVATE_KEY"].strip().encode()
+          if b"-----BEGIN PGP" not in key:
+              key = base64.b64decode(b"".join(key.split()), validate=True)
+          if b"-----BEGIN PGP" in key:
+              key = key.replace(b"\\n", b"\n").replace(b"\r", b"").strip() + b"\n"
+          subprocess.run(["gpg", "--batch", "--import"], input=key, check=True)
+          PY
+          gpg --list-secret-keys --with-colons | grep -q '^sec:'
 
       - name: Fetch Release .deb Packages
         env:
