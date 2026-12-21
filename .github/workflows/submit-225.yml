@@ -1,0 +1,57 @@
+name: Submit Lunifier 2.2.5
+on:
+  push:
+    branches: [submit-store-225]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  store:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50729925259
+          name: windows
+      - shell: pwsh
+        env:
+          TENANT_ID: ${{ secrets.MS_STORE_TENANT_ID }}
+          CLIENT_ID: ${{ secrets.MS_STORE_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
+        run: |
+          $file = Get-Item Lunifier-2.2.5.0-store-x64.msix
+          if ((Get-FileHash $file).Hash -ne '5E6D5C21AA1A9B9C64AE99CB37721269CF9A20B9AD7C150B0B2F1D320AF7FA49') { throw 'Package mismatch' }
+          $auth = Invoke-RestMethod -Method Post -Uri "https://login.microsoftonline.com/$env:TENANT_ID/oauth2/v2.0/token" -Body @{
+            grant_type='client_credentials'
+            client_id=$env:CLIENT_ID
+            client_secret=$env:CLIENT_SECRET
+            scope='https://manage.devcenter.microsoft.com/.default'
+          }
+          $h = @{ Authorization="Bearer $($auth.access_token)" }
+          $base='https://manage.devcenter.microsoft.com/v1.0/my/applications/9NZNG4TW7JDB'
+          $app=Invoke-RestMethod -Uri $base -Headers $h
+          if ($app.primaryName -ne 'Lunifier' -or !$app.lastPublishedApplicationSubmission.id) { throw 'Unexpected Store product' }
+          if ($app.pendingApplicationSubmission.id) { throw "Existing submission: $($app.pendingApplicationSubmission.id)" }
+          $live=Invoke-RestMethod "$base/submissions/$($app.lastPublishedApplicationSubmission.id)" -Headers $h
+          if (@($live.applicationPackages).Count -ne 1 -or $live.applicationPackages[0].fileName -notlike '*2.2.2.0*') { throw 'Check live package before update' }
+          $draft=Invoke-RestMethod "$base/submissions" -Headers $h -Method Post
+          $uri="$base/submissions/$($draft.id)"
+          Write-Host "Lunifier submission $($draft.id)"
+          $s=Invoke-RestMethod $uri -Headers $h
+          $upload=$s.fileUploadUrl
+          if (!$upload -or @($s.applicationPackages).Count -ne 1) {throw 'Unexpected draft'}
+          $s.applicationPackages[0].fileStatus='PendingDelete'
+          $s.applicationPackages+=@{fileName=$file.Name;fileStatus='PendingUpload'}
+          $s.listings.'en-us'.baseListing.releaseNotes='Improved receiver detection and switching feedback. Clipboard and cursor sync now wait for movement on the destination. Update both computers for Bluetooth sync. Includes .NET 10.'
+          $null=Invoke-RestMethod $uri -Method Put -Headers $h -Body ($s | ConvertTo-Json -Depth 60) -ContentType 'application/json'
+          Compress-Archive $file.FullName Upload.zip
+          try { $null=Invoke-WebRequest -Method Put -Uri $upload -InFile Upload.zip -ContentType 'application/zip' -Headers @{'x-ms-blob-type'='BlockBlob'} } catch {throw 'Package upload failed'}
+          Invoke-RestMethod "$uri/commit" -Headers $h -Method Post
+          foreach ($n in 1..10) {
+            Start-Sleep 10
+            $state=Invoke-RestMethod "$uri/status" -Headers $h
+            Write-Host "Status: $($state.status)"
+            if ($state.status -like '*Failed*') { $state.statusDetails.errors | Format-List; throw 'Submission failed' }
+            if ($state.status -ne 'CommitStarted') {break}
+          }
