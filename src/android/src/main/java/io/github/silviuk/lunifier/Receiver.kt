@@ -8,7 +8,15 @@ object Receiver {
     fun supported(vendor: Int, product: Int) = vendor == 0x046d &&
         product in setOf(0xc548,0xc547,0xc52b,0xc532,0xc52f)
 
-    fun find(manager: UsbManager) = manager.deviceList.values.filter { supported(it.vendorId, it.productId) }
+    fun accepts(vendor: Int, product: Int, family: Int): Boolean {
+        if (!supported(vendor, product)) return false
+        val bolt = product == 0xc548 || product == 0xc547
+        return family == 0 || family == 1 && bolt || family == 2 && !bolt
+    }
+
+    fun find(manager: UsbManager, family: Int) = manager.deviceList.values.filter {
+        accepts(it.vendorId, it.productId, family)
+    }
 
     fun query(slot: Int): ByteArray {
         require(slot in 1..6)
@@ -22,10 +30,11 @@ object Receiver {
         return byteArrayOf(17,slot.toByte(),reply[4],29,(channel-1).toByte()).copyOf(20)
     }
 
-    fun run(manager: UsbManager, device: UsbDevice, channel: Int?): String {
+    fun run(manager: UsbManager, device: UsbDevice, channel: Int?, family: Int, selected: Int): String {
+        require(selected in 0..6)
         require(supported(device.vendorId,device.productId))
         require(channel == null || channel in 1..3)
-        if (find(manager).singleOrNull() != device || !manager.hasPermission(device))
+        if (find(manager,family).singleOrNull() != device || !manager.hasPermission(device))
             return "Reconnect one receiver and allow USB access."
         val candidates = (0 until device.interfaceCount).map { device.getInterface(it) }.filter {
             it.interfaceClass == UsbConstants.USB_CLASS_HID && it.interfaceSubclass == 0 &&
@@ -47,16 +56,17 @@ object Receiver {
                 fun write(data: ByteArray) = port.controlTransfer(0x21,9,0x211,intf.id,data,20,350)==20
                 val result = mutableListOf<String>()
                 for (slot in 1..6) {
+                    if (selected != 0 && selected != slot) continue
                     val request = UsbRequest()
                     val buffer = ByteBuffer.allocateDirect(input.maxPacketSize)
                     try {
-                        if (!request.initialize(port,input) || !request.queue(buffer)) break
-                        if (!write(query(slot))) { request.cancel(); break }
+                        if (!request.initialize(port,input) || !request.queue(buffer)) { result.add("Slot $slot · USB unavailable"); break }
+                        if (!write(query(slot))) { request.cancel(); result.add("Slot $slot · query failed"); break }
                         try {
                             if(port.requestWait(300) !== request || buffer.position()!=20) continue
                         } catch (_: TimeoutException) {
                             request.cancel()
-                            if (port.requestWait(300) !== request) break
+                            if (port.requestWait(300) !== request) { result.add("Slot $slot · interrupted"); break }
                             continue
                         }
                     } finally { request.close() }

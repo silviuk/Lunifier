@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   android:
-    if: "!contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
+    if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,7 +38,7 @@ jobs:
           name: Android-themes
           path: android-*.png
   apple:
-    if: "!contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
+    if: "!contains(github.event.head_commit.message, '[android only]') && !contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
     runs-on: macos-26
     defaults:
       run:
@@ -87,7 +87,7 @@ jobs:
           name: iOS-themes
           path: src/apple/*.png
   windows:
-    if: "!contains(github.event.head_commit.message, '[linux only]')"
+    if: "!contains(github.event.head_commit.message, '[clients]') && !contains(github.event.head_commit.message, '[linux only]')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -137,7 +137,7 @@ jobs:
           name: Unsigned-MSIX
           path: dist/Preview3.msix
   linux:
-    if: "!contains(github.event.head_commit.message, '[windows only]')"
+    if: "!contains(github.event.head_commit.message, '[clients]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

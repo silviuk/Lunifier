@@ -1,6 +1,7 @@
 package io.github.silviuk.lunifier
 
 import android.os.Bundle
+import androidx.compose.ui.semantics.*
 import android.hardware.usb.UsbManager
 import android.app.PendingIntent
 import android.content.Intent
@@ -19,6 +20,8 @@ import kotlinx.coroutines.*
 import java.net.*
 
 object Desk {
+    fun allowed(usb: Boolean, home: Int, channel: Int, ip: String) =
+        channel in 1..3 && if (usb) channel != home else address(ip) != null
     fun address(text: String): ByteArray? {
         if (text.length !in 7..15) return null
         val a = text.split(".").mapNotNull { it.toIntOrNull() }
@@ -41,12 +44,23 @@ object Desk {
 }
 
 class MainActivity : ComponentActivity() {
+    private var shortcut: ((Int)->Unit)? = null
+    override fun onKeyDown(code: Int, event: android.view.KeyEvent): Boolean {
+        if (event.isCtrlPressed && event.isAltPressed && code in 8..10) {
+            if (event.repeatCount==0) shortcut?.invoke(code-7)
+            return true
+        }
+        return super.onKeyDown(code,event)
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
         val prefs = getPreferences(MODE_PRIVATE)
         setContent {
-            var theme by rememberSaveable { mutableIntStateOf(prefs.getInt("theme",0)) }
+            fun number(key: String, max: Int) = prefs.getInt(key,0).coerceIn(0,max)
+            fun save(key: String, value: Int) = prefs.edit().putInt(key,value).apply()
+            var theme by rememberSaveable { mutableIntStateOf(number("theme",2)) }
             val dark = if (theme==0) isSystemInDarkTheme() else theme==2
             val colors = if (android.os.Build.VERSION.SDK_INT >= 31) {
                 if (dark) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
@@ -56,81 +70,145 @@ class MainActivity : ComponentActivity() {
                 var pending by remember { mutableIntStateOf(0) }
                 var busy by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf("Choose a channel.") }
+                val history = remember { mutableStateListOf<String>() }
+                var logging by rememberSaveable { mutableStateOf(prefs.getBoolean("logging",true)) }
+                fun report(text: String) {
+                    status=text
+                    if(logging) {
+                        history.add(0,java.text.DateFormat.getTimeInstance().format(java.util.Date())+"  "+text)
+                        if(history.size>60) history.removeAt(60)
+                    }
+                }
                 val scope = rememberCoroutineScope()
-                var usb by rememberSaveable { mutableStateOf(false) }
+                var usb by rememberSaveable { mutableStateOf(prefs.getBoolean("usb",false)) }
+                var family by rememberSaveable { mutableIntStateOf(number("family",2)) }
+                var slot by rememberSaveable { mutableIntStateOf(number("slot",6)) }
+                var home by rememberSaveable { mutableIntStateOf(number("home",3)) }
+                var options by rememberSaveable { mutableStateOf(false) }
+                val names = remember { mutableStateListOf(*(1..3).map { prefs.getString("label$it","") ?: "" }.toTypedArray()) }
+                fun name(i: Int) = names[i-1].trim().ifEmpty { "channel $i" }
+                fun enabled(i: Int) = !busy && Desk.allowed(usb,home,i,ip)
+                fun ask(i: Int) { if(pending==0 && enabled(i)) pending=i }
+                SideEffect { shortcut = { ask(it) } }
                 val manager=getSystemService(UsbManager::class.java)
                 fun receiver(channel: Int?) {
-                    if (manager==null) { status="USB host unavailable."; return }
-                    val device=Receiver.find(manager).singleOrNull()
-                    if(device==null) { status="Connect one Bolt or Unifying receiver over USB."; return }
+                    if (manager==null) { report("USB host unavailable."); return }
+                    val device=Receiver.find(manager,family).singleOrNull()
+                    if(device==null) { report("Connect one matching Bolt or Unifying receiver over USB."); return }
                     if(!manager.hasPermission(device)) {
-                        manager.requestPermission(device, PendingIntent.getBroadcast(this,0,
-                            Intent("$packageName.USB_ACCESS").setPackage(packageName), PendingIntent.FLAG_IMMUTABLE))
-                        status="Allow USB access, then check devices again."
+                        try {
+                            manager.requestPermission(device, PendingIntent.getBroadcast(this,0,
+                                Intent("$packageName.USB_ACCESS").setPackage(packageName), PendingIntent.FLAG_IMMUTABLE))
+                            report("Allow USB access, then check devices again.")
+                        } catch (_: SecurityException) { report("USB permission unavailable.") }
                         return
                     }
                     busy=true
                     status="Checking receiver…"
                     scope.launch {
-                        try { status=withContext(Dispatchers.IO) { Receiver.run(manager,device,channel) } }
-                        catch (_: Exception) { status="Receiver unavailable. Check USB access." }
+                        try {
+                            val result=withContext(Dispatchers.IO) { Receiver.run(manager,device,channel,family,slot) }
+                            report((if (channel==null) "USB check" else "Channel $channel")+" · "+result)
+                        } catch (_: Exception) { report("Receiver unavailable. Check USB access.") }
                         finally { busy=false }
                     }
                 }
                 Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    Column(Modifier.safeDrawingPadding().imePadding().widthIn(max=640.dp).verticalScroll(rememberScrollState()).padding(20.dp),
+                        verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Lunifier",style=MaterialTheme.typography.headlineLarge)
-                        FlowRow(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            FilterChip(!usb,{usb=false;status="Choose a channel."},{Text("TESmart")},enabled=!busy)
-                            FilterChip(usb,{usb=true;status="Connect a USB receiver."},{Text("Logitech USB")},enabled=!busy)
+                        Choices(listOf("TESmart","Logitech USB"),if(usb) 1 else 0,!busy) {
+                            usb=it==1
+                            prefs.edit().putBoolean("usb",usb).apply()
+                            status="Choose a channel."
                         }
                         if(usb) {
-                            Text("Bolt or Unifying · all verified slots")
+                            Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
+                                family=it; save("family",it); status="Check your receiver."
+                            }
                             OutlinedButton({receiver(null)},enabled=!busy) { Text("Check devices") }
-                            Text(status)
                         } else {
-                        Text("TESmart · TCP 5000",style=MaterialTheme.typography.titleMedium)
-                        OutlinedTextField(ip,{ ip=it; status="Choose a channel."; prefs.edit().putString("ip",it).apply() },label={Text("KVM address")},placeholder={Text("192.168.1.10")},
-                            enabled=!busy,singleLine=true,supportingText={ if(ip.isNotEmpty() && Desk.address(ip)==null) Text("Use a private IPv4 address.") },isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
-                        Text("Use a trusted network. Commands are unencrypted.",style=MaterialTheme.typography.bodyMedium)
+                            OutlinedTextField(ip,{ ip=it.take(15); status="Choose a channel."; prefs.edit().putString("ip",ip).apply() },
+                                label={Text("KVM address")},placeholder={Text("192.168.1.10")},
+                                enabled=!busy,singleLine=true,isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
                         }
-                        Text("Your desk",style=MaterialTheme.typography.titleLarge)
+                        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(if(!usb && Desk.address(ip)==null) "Enter a private IPv4 address." else status,
+                            modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
                         for (i in 1..3) {
-                            FilledTonalButton(onClick={ pending=i },enabled=!busy && (usb || Desk.address(ip)!=null),
-                                modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)) {
-                                Text("Switch to channel $i")
+                            FilledTonalButton(onClick={ask(i)},enabled=enabled(i),
+                                modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
+                                Text(when {
+                                    usb && home==i -> "This device · "+name(i)
+                                    names[i-1].isBlank() -> "Switch to channel $i"
+                                    else -> "$i  ·  "+name(i)
+                                })
                             }
                         }
-                        if (!usb && (busy || Desk.address(ip)!=null)) Text(status)
+                        Text(if(usb) "Use the physical channel button to return." else "TESmart 8×1 · TCP 5000 · Unencrypted. Use a trusted network.",
+                            style=MaterialTheme.typography.bodyMedium)
+                        if(usb) {
+                            Text("This device")
+                            Choices(listOf("Unset","1","2","3"),home,!busy) { home=it;save("home",it) }
+                            Text("Receiver slot")
+                            Choices(listOf("All","1","2","3","4","5","6"),slot,!busy) { slot=it;save("slot",it);status="Check your receiver." }
+                        }
                         HorizontalDivider()
-                        Text(if(usb) "Use the physical channel button to return." else "For compatible TESmart 8×1 switches.",style=MaterialTheme.typography.bodyMedium)
                         Text("Appearance")
-                        FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                            listOf("System","Light","Dark").forEachIndexed { index,name ->
-                                FilterChip(selected=theme==index,onClick={ theme=index; prefs.edit().putInt("theme",index).apply() }, label={Text(name)})
+                        Choices(listOf("System","Light","Dark"),theme,true) { theme=it; save("theme",it) }
+                        OutlinedButton({ options=!options }) { Text(if(options) "Close settings" else "Names and diagnostics") }
+                        if(options) {
+                            for (i in 1..3) OutlinedTextField(names[i-1],{
+                                names[i-1]=it.take(32)
+                                prefs.edit().putString("label$i",names[i-1]).apply()
+                            },label={Text("Channel $i")},singleLine=true,modifier=Modifier.fillMaxWidth())
+                            Text("With a keyboard, use Ctrl + Alt + 1, 2 or 3 while Lunifier is open.")
+                            Text("Diagnostics · this session",style=MaterialTheme.typography.titleMedium)
+                            Choices(listOf("Off","Record"),if(logging) 1 else 0,true) {
+                                logging=it==1; prefs.edit().putBoolean("logging",logging).apply()
                             }
+                            Row {
+                                TextButton({
+                                    getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+                                        android.content.ClipData.newPlainText("Lunifier",history.joinToString("\n")))
+                                },enabled=history.isNotEmpty()) { Text("Copy log") }
+                                TextButton({history.clear()},enabled=history.isNotEmpty()) { Text("Clear") }
+                            }
+                            history.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
+                            Text("Lunifier 3 · Preview 4")
+                            TextButton({startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/silviuk/Lunifier")))}) { Text("GitHub and support") }
                         }
                     }
-                    if (pending!=0) AlertDialog(onDismissRequest={pending=0},title={Text("Switch to channel $pending?")},
-                        text={Text(if(usb) "Move all verified devices on the receiver? Use their buttons to return." else "Send a command to $ip")},dismissButton={TextButton({pending=0}) {Text("Cancel")}},
+                    if (pending!=0) AlertDialog(onDismissRequest={pending=0},title={Text("Switch to "+name(pending)+"?")},
+                        text={Text(if(usb) "Channel $pending · "+(if(slot==0) "all verified slots" else "slot $slot")+". Use the physical buttons to return." else "Send channel $pending to $ip?")},
+                        dismissButton={TextButton({pending=0}) {Text("Cancel")}},
                         confirmButton={Button(onClick={
                             val channel=pending
                             pending=0
+                            if(!enabled(channel)) return@Button
                             if(usb) { receiver(channel); return@Button }
                             busy=true
                             status="Connecting…"
                             scope.launch {
                                 try {
                                     withContext(Dispatchers.IO) { Desk.send(ip,channel) }
-                                    status="Sent request for channel $channel."
-                                } catch (e: java.io.IOException) { status="Couldn’t connect. Check Wi-Fi and the KVM address." }
-                                catch (e: SecurityException) { status="Allow local network access and try again." }
+                                    report("Sent request for channel $channel.")
+                                } catch (_: java.io.IOException) { report("Couldn’t connect. Check Wi-Fi and the KVM address.") }
+                                catch (_: SecurityException) { report("Allow local network access and try again.") }
                                 finally { busy=false }
                             }
                         }) { Text("Switch") }})
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun Choices(labels: List<String>, selected: Int, enabled: Boolean, change: (Int)->Unit) {
+    FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        labels.forEachIndexed { index,name ->
+            FilterChip(selected==index,{change(index)},{Text(name)},enabled=enabled)
         }
     }
 }
