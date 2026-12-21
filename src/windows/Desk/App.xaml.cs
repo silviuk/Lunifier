@@ -29,7 +29,7 @@ sealed class PanelView
     readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
     readonly TextBlock status = Label("Choose a connection and find your devices.");
     readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
-    readonly ComboBox provider = Choice("Connection", ["Logitech · all receivers", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"]);
+    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Appearance", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=150, Maximum=1500, StepFrequency=50,Value=350 };
@@ -130,9 +130,10 @@ sealed class PanelView
         enabled.IsEnabled=provider.SelectedIndex<3 && config.EdgeChannels.Values.Any(v=>v!=null) && !config.EdgeChannels.Values.Contains(config.MyChannel);
         if(!enabled.IsEnabled) enabled.IsOn=false;
         if(!enabled.IsOn || busy)return;
+        config.SetMonitorConfig("0",true,config.EdgeChannels);
         var current=new EdgeDetector(config);
-        current.OnTriggerCallback=(_,_,_,_,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector)await Switch(ch,false);
+        current.OnTriggerCallback=(edge,_,_,_,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
+            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) await Switch(target,false);
         });
         detector=current;
         detector.Start();
