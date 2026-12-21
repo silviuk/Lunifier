@@ -46,7 +46,7 @@ namespace Lunifier.Windows.Core
         }
     }
 
-    public class HidppEngine
+    public partial class HidppEngine
     {
         public const ushort LogitechVid = 0x046D;
         public const ushort FeatureRoot = 0x0000;
@@ -681,7 +681,7 @@ namespace Lunifier.Windows.Core
                     var nvramWriteHandle = (shortHandle != null && !shortHandle.IsInvalid) ? shortHandle : handle;
 
                     // Drain any stale packets first
-                    while (OverlappedRead(handle, hReadEvent, pReadOverlapped, 5) != null) { }
+                    for (int i=0; i<32 && OverlappedRead(handle, hReadEvent, pReadOverlapped, 5) != null; i++) { }
 
                     for (byte slot = 0; slot < 6; slot++)
                     {

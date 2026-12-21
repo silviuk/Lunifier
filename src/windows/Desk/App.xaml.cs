@@ -45,6 +45,11 @@ sealed class PanelView
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
+        var reply=new byte[20];
+        reply[0]=17; reply[1]=2; reply[3]=13; reply[4]=8;
+        if(!HidppEngine.Matches(reply,20,2) || HidppEngine.Matches(reply,20,1) || HidppEngine.Matches(reply,4,2)) throw new Exception();
+        reply[3]=0;
+        if(HidppEngine.Matches(reply,20,2)) throw new Exception();
         foreach(var mode in new[]{2,1,0}) {
             theme.SelectedIndex=mode;
             await Task.Delay(150);

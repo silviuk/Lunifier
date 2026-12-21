@@ -17,19 +17,18 @@ sealed class Logitech(HidppEngine engine, TransportType? filter) : IProvider
         .Where(d => d.Vid == HidppEngine.LogitechVid && (filter == null || d.Transport == filter)
                     && d.Transport != TransportType.GenericHid).ToArray();
 
-    public Task<string> Discover() => Task.Run(() => {
+    public Task<string> Discover() => Request(null);
+    public Task<string> Send(int channel) => Request(channel);
+    Task<string> Request(int? channel) => Task.Run(async () => {
         var devices = Scan();
-        return devices.Length == 0 ? "No devices found. Check pairing or reconnect the receiver."
-            : string.Join("\n", devices.Select(d => $"{d.Name} · {d.Transport}" +
-                (d.IsReceiver ? $" · slot {d.DeviceIndex}" : "") + (d.FeatureResolved ? "" : " · unverified")));
-    });
-
-    public Task<string> Send(int channel) => Task.Run(() => {
-        if (channel is < 1 or > 3) throw new ArgumentOutOfRangeException();
-        var devices = Scan();
-        if (devices.Length == 0) return "No matching devices.";
-        return string.Join("\n", devices.Select(d =>
-            $"{d.Name} · {(d.FeatureResolved && d.ChangeHostFeatureIndex > 0 ? engine.SwitchDeviceHost(d, channel).ToString() : "Skipped (feature not verified)")}"));
+        if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
+        var results = new List<string>();
+        foreach (var device in devices) {
+            var slot = device.IsReceiver ? $" · slot {device.DeviceIndex}" : "";
+            var result = await HidppEngine.VerifiedRequest(device,channel);
+            results.Add($"{device.Name} · {device.Transport}{slot} · {result}");
+        }
+        return string.Join("\n", results);
     });
 }
 
