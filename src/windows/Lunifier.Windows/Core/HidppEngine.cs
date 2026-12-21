@@ -288,33 +288,37 @@ namespace Lunifier.Windows.Core
             var ov = new OVERLAPPED { hEvent = hEvent };
             Marshal.StructureToPtr(ov, pOverlapped, false);
 
-            var buf = new byte[20];
-            var readSuccess = ReadFile(handle, buf, 20, out var bytesRead, pOverlapped);
-
-            if (!readSuccess)
+            var buf = GC.AllocateArray<byte>(20, pinned: true);
+            try
             {
-                var err = Marshal.GetLastWin32Error();
-                if (err != ERROR_IO_PENDING)
+                var readSuccess = ReadFile(handle, buf, 20, out var bytesRead, pOverlapped);
+
+                if (!readSuccess)
                 {
-                    CancelIo(handle);
-                    return null;
+                    var err = Marshal.GetLastWin32Error();
+                    if (err != ERROR_IO_PENDING)
+                    {
+                        CancelIo(handle);
+                        return null;
+                    }
+
+                    var waitRes = WaitForSingleObject(hEvent, (uint)timeoutMs);
+                    if (waitRes != 0) // Timeout or error
+                    {
+                        CancelIo(handle);
+                        GetOverlappedResult(handle, pOverlapped, out _, true);
+                        return null;
+                    }
                 }
 
-                var waitRes = WaitForSingleObject(hEvent, (uint)timeoutMs);
-                if (waitRes != 0) // Timeout or error
+                if (GetOverlappedResult(handle, pOverlapped, out bytesRead, true) && bytesRead == buf.Length)
                 {
-                    CancelIo(handle);
-                    GetOverlappedResult(handle, pOverlapped, out _, true);
-                    return null;
+                    return buf;
                 }
-            }
 
-            if (GetOverlappedResult(handle, pOverlapped, out bytesRead, true) && bytesRead > 0)
-            {
-                return buf;
+                return null;
             }
-
-            return null;
+            finally { GC.KeepAlive(buf); }
         }
 
         private static SafeFileHandle OpenDeviceHandle(string path)
@@ -363,7 +367,10 @@ namespace Lunifier.Windows.Core
                 var ov = new OVERLAPPED { hEvent = hEvent };
                 Marshal.StructureToPtr(ov, pOverlapped, false);
 
-                var writeSuccess = WriteFile(handle, buf, (uint)buf.Length, out var bytesWritten, pOverlapped);
+                // The kernel retains the pointer until completion, including cancellation.
+                var pinned = GC.AllocateArray<byte>(buf.Length, pinned: true);
+                buf.CopyTo(pinned, 0);
+                var writeSuccess = WriteFile(handle, pinned, (uint)pinned.Length, out var bytesWritten, pOverlapped);
                 if (!writeSuccess)
                 {
                     var err = Marshal.GetLastWin32Error();
@@ -376,10 +383,14 @@ namespace Lunifier.Windows.Core
                     if (waitRes != 0)
                     {
                         CancelIo(handle);
+                        GetOverlappedResult(handle, pOverlapped, out _, true);
+                        GC.KeepAlive(pinned);
                         return false;
                     }
+                    writeSuccess = GetOverlappedResult(handle, pOverlapped, out bytesWritten, true);
                 }
-                return true;
+                GC.KeepAlive(pinned);
+                return writeSuccess && bytesWritten == buf.Length;
             }
             finally
             {
