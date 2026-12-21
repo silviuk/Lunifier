@@ -93,12 +93,11 @@ rm apt-ftparchive.conf
 # 6. Sign Release with GPG
 if command -v gpg >/dev/null 2>&1 && gpg --list-secret-keys "$GPG_KEY_NAME" >/dev/null 2>&1; then
     echo "Signing Release with GPG ($GPG_KEY_NAME)..."
-    PASSPHRASE_ARGS=""
-    if [ -n "$APT_GPG_PASSPHRASE" ]; then
-        PASSPHRASE_ARGS="--pinentry-mode loopback --passphrase $APT_GPG_PASSPHRASE"
-    fi
-    gpg --batch --yes $PASSPHRASE_ARGS --local-user "$GPG_KEY_NAME" --clearsign -o InRelease Release
-    gpg --batch --yes $PASSPHRASE_ARGS --local-user "$GPG_KEY_NAME" -abs -o Release.gpg Release
+    for mode in clearsign detach; do
+        args=(--clearsign -o InRelease)
+        if [ "$mode" = detach ]; then args=(-abs -o Release.gpg); fi
+        printf '%s\n' "$APT_GPG_PASSPHRASE" | gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 --local-user "$GPG_KEY_NAME" "${args[@]}" Release
+    done
     echo " [OK] Generated InRelease and Release.gpg"
 else
     echo "Warning: Secret key for '$GPG_KEY_NAME' not found. InRelease and Release.gpg were not signed."
@@ -146,17 +145,12 @@ $SUDO apt-get install -y -qq curl gnupg >/dev/null 2>&1 || true
 echo -e "-> Configuring Lunifier repository keyring..."
 $SUDO mkdir -p /etc/apt/keyrings
 
-if curl -fsSL https://silviuk.github.io/Lunifier/key.gpg > /tmp/lunifier-key.gpg 2>/dev/null && [ -s /tmp/lunifier-key.gpg ]; then
-    $SUDO gpg --dearmor --yes -o /etc/apt/keyrings/lunifier.gpg /tmp/lunifier-key.gpg 2>/dev/null || true
-    rm -f /tmp/lunifier-key.gpg
-fi
-
-echo -e "-> Adding Lunifier repository to /etc/apt/sources.list.d/lunifier.list..."
-if [ -f /etc/apt/keyrings/lunifier.gpg ] && [ -s /etc/apt/keyrings/lunifier.gpg ]; then
-    echo "deb [signed-by=/etc/apt/keyrings/lunifier.gpg] https://silviuk.github.io/Lunifier stable main" | $SUDO tee /etc/apt/sources.list.d/lunifier.list >/dev/null
-else
-    echo "deb [trusted=yes] https://silviuk.github.io/Lunifier stable main" | $SUDO tee /etc/apt/sources.list.d/lunifier.list >/dev/null
-fi
+key=$(mktemp)
+trap 'rm -f "$key"' EXIT
+curl -fsSL https://silviuk.github.io/Lunifier/lunifier.gpg -o "$key"
+gpg --show-keys "$key" >/dev/null
+$SUDO install -m 644 "$key" /etc/apt/keyrings/lunifier.gpg
+echo "deb [signed-by=/etc/apt/keyrings/lunifier.gpg] https://silviuk.github.io/Lunifier stable main" | $SUDO tee /etc/apt/sources.list.d/lunifier.list >/dev/null
 
 echo -e "-> Updating package indices..."
 $SUDO apt-get update -o Dir::Etc::sourcelist="sources.list.d/lunifier.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" 2>/dev/null || $SUDO apt-get update

@@ -23,6 +23,7 @@ permissions:
 
 jobs:
   publish-apt:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     name: Build & Publish APT Repository
     runs-on: ubuntu-latest
 
@@ -71,7 +72,7 @@ jobs:
           # Download release packages
           if [ "$DOWNLOAD_ALL" = "true" ] || [ "$DOWNLOAD_ALL" = "True" ]; then
             echo "Fetching .deb assets from all releases..."
-            gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r rtag; do
+            gh release list --exclude-pre-releases --exclude-drafts --limit 100 --json tagName --jq '.[].tagName' | while read -r rtag; do
               echo "Checking release $rtag for .deb packages..."
               gh release download "$rtag" --pattern "*.deb" --dir deb-pool --skip-existing 2>/dev/null || true
             done
@@ -91,7 +92,10 @@ jobs:
           APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           chmod +x ./scripts/generate_apt_repo.sh
-          ./scripts/generate_apt_repo.sh deb-pool public "Lunifier Package Archive"
+          signer=$(gpg --list-secret-keys --with-colons | awk -F: '$1=="fpr"{print $10; exit}')
+          test -n "$signer"
+          ./scripts/generate_apt_repo.sh deb-pool public "$signer"
+          gpgv --keyring "$PWD/public/lunifier.gpg" public/dists/stable/InRelease
 
       - name: Deploy to GitHub Pages (gh-pages branch)
         uses: peaceiris/actions-gh-pages@v4
