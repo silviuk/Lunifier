@@ -17,6 +17,7 @@ targets:
     sources: [Desk.swift, Lunifier.swift, Mac.swift, Receiver.c, Receiver.h]
     dependencies:
       - sdk: IOKit.framework
+      - sdk: Carbon.framework
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Receiver.h

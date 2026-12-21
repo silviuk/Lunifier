@@ -34,3 +34,24 @@ precondition(gate.sample(touch,at:.zero,now:2)==nil)
 _ = gate.sample(nil,at:CGPoint(x:51,y:0),now:3)
 precondition(gate.sample(touch,at:.zero,now:3.2)==nil)
 print("Display, guard and slot checks passed")
+
+for home in 1...3 {
+    for i in 1...3 {
+        precondition(Desk.allowed(i,home:home,receiver:true,ip:"") == (home != i))
+        precondition(Desk.allowed(i,home:home,receiver:false,ip:"10.1.1.1"))
+    }
+}
+for value in 1...63 {
+    precondition(Desk.slots(Int32(value)).count==value.nonzeroBitCount)
+}
+let data=try! JSONEncoder().encode(layout)
+let stored=try! JSONDecoder().decode(Layout.self,from:data)
+precondition(!stored.enabled && stored.channels==layout.channels)
+var single=EdgeGate()
+precondition(single.sample(touch,at:.zero,now:0)==nil)
+precondition(single.sample(touch,at:.zero,now:0.36)==2)
+precondition(single.sample(touch,at:.zero,now:10)==nil)
+_ = single.sample(nil,at:CGPoint(x:51,y:0),now:11)
+precondition(single.sample(touch,at:.zero,now:11.2)==nil)
+precondition(single.sample(touch,at:.zero,now:11.6)==nil)
+precondition(single.sample(touch,at:.zero,now:12)==2)

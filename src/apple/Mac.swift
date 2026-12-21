@@ -8,6 +8,22 @@ import ServiceManagement
         didSet { if let data=try? JSONEncoder().encode(layouts) { UserDefaults.standard.set(data,forKey:"layouts") } }
     }
     @Published var screens = NSScreen.screens
+    @Published var shortcuts=false
+    private var keyTimer:Timer?
+    func setKeys(_ enable:Bool, action:@escaping (Int)->Void) {
+        keyTimer?.invalidate()
+        keyTimer=nil
+        let available=lunifier_keys(enable ? 1:0) != 0
+        shortcuts=enable && available
+        if shortcuts {
+            keyTimer=Timer.scheduledTimer(withTimeInterval:0.1,repeats:true) { _ in
+                MainActor.assumeIsolated {
+                    let channel=Int(lunifier_pending())
+                    if channel>0 { action(channel) }
+                }
+            }
+        }
+    }
     private var gate = EdgeGate()
     private var timer: Timer?
     private var bars=[NSPanel]()
@@ -89,7 +105,7 @@ struct EdgeSettings: View {
     @AppStorage("interval") var interval=1000.0
     @AppStorage("repeat") var repeatSwitch=false
     @State private var selected=""
-    @State private var login=SMAppService.mainApp.status == .enabled
+
     private var id:String { selected.isEmpty ? monitor.screens.first.map(EdgeMonitor.id) ?? "" : selected }
     private var layout:Binding<Layout> {
         Binding(get:{ monitor.layouts[id] ?? Layout() },set:{ monitor.layouts[id]=$0 })
@@ -139,6 +155,13 @@ struct EdgeSettings: View {
             selected=""
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in monitor.stop() }
+    }
+}
+
+struct LoginSetting: View {
+    @ObservedObject var model:Switcher
+    @State private var login=SMAppService.mainApp.status == .enabled
+    var body: some View {
         Toggle("Launch at login",isOn:Binding(get:{login},set:{ enabled in
             do {
                 if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }

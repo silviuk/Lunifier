@@ -1,5 +1,8 @@
 import SwiftUI
 import Network
+#if os(iOS)
+import AppIntents
+#endif
 
 @MainActor final class Switcher: ObservableObject {
     @Published var history=[String]()
@@ -26,13 +29,14 @@ import Network
     #if os(macOS)
     let monitor=EdgeMonitor()
     @Published var request=0
+    @Published var globalKeys=false
     @Published var family=UserDefaults.standard.integer(forKey:"family") {
         didSet { UserDefaults.standard.set(family,forKey:"family"); status="Check your receiver." }
     }
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
         didSet { UserDefaults.standard.set(slot,forKey:"slot"); status="Check your receiver." }
     }
-    init() { monitor.$armed.assign(to:&$armed) }
+    init() { monitor.$armed.assign(to:&$armed); monitor.$shortcuts.assign(to:&$globalKeys) }
     #endif
     @Published var busy = false
     private var active: NWConnection?
@@ -139,6 +143,7 @@ struct DeskView: View {
     @AppStorage("label1") private var first=""
     @AppStorage("label2") private var second=""
     @AppStorage("label3") private var third=""
+    @Environment(\.openWindow) private var open
     @ObservedObject var control: Switcher
     @State private var pending = 0
     @State private var asking = false
@@ -247,6 +252,20 @@ struct DeskView: View {
     }
     private var preferences: some View {
         Section {
+            #if os(macOS)
+            LoginSetting(model:control)
+            Toggle("Global shortcuts · Control + Option + 1, 2, 3",isOn:Binding(get:{ control.globalKeys },set:{ enable in
+                let model=control
+                let show=open
+                model.monitor.setKeys(enable) { channel in
+                    guard !model.busy else { return }
+                    show(id:"desk")
+                    NSApp.activate(ignoringOtherApps:true)
+                    model.request=channel
+                }
+                control.status=control.monitor.shortcuts ? "Shortcuts enabled." : enable ? "Shortcut unavailable." : "Shortcuts off."
+            }))
+            #endif
             Picker("Appearance",selection:$theme) {
                 Text("System").tag(0)
                 Text("Light").tag(1)
@@ -289,6 +308,7 @@ struct DeskView: View {
                 Button("Cancel",role:.cancel) {}
             } message: { Text(control.destination(receiver:receiver,ip:ip)) }
             #if os(macOS)
+            .onDisappear { control.monitor.stop() }
             .onChange(of:control.request,initial:true) { _,i in
                 if i>0 { control.request=0; ask(i) }
             }
@@ -303,6 +323,11 @@ struct DeskView: View {
             }
             #else
             .scrollDismissesKeyboard(.interactively)
+            .onReceive(Routes.shared.$channel) { value in
+                guard let value else { return }
+                Routes.shared.channel=nil
+                ask(value)
+            }
             .userActivity(activity,element:offered) { channel,activity in
                 activity.title="Switch Logitech receiver"
                 activity.userInfo=["channel":channel,"created":Date()]
@@ -314,3 +339,19 @@ struct DeskView: View {
         }.preferredColorScheme(theme==0 ? nil : (theme==1 ? .light : .dark))
     }
 }
+
+#if os(iOS)
+@MainActor final class Routes: ObservableObject {
+    static let shared=Routes()
+    @Published var channel:Int?
+}
+struct ReviewChannel: AppIntent {
+    static var title:LocalizedStringResource = "Review Lunifier channel"
+    static var openAppWhenRun:Bool = true
+    @Parameter(title:"Channel",inclusiveRange:(1,3)) var channel:Int
+    @MainActor func perform() async throws -> some IntentResult {
+        if (1...3).contains(channel) { Routes.shared.channel=channel }
+        return .result()
+    }
+}
+#endif

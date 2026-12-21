@@ -79,3 +79,39 @@ done:
     CFRelease(manager);
     return result;
 }
+
+#include <Carbon/Carbon.h>
+
+// Reserve only Ctrl+Option+1/2/3. No keyboard monitoring or raw key logging.
+static EventHotKeyRef keys[3];
+static EventHandlerRef handler;
+static int32_t pending;
+static OSStatus shortcut(EventHandlerCallRef next, EventRef event, void *unused) {
+    EventHotKeyID id;
+    if (GetEventParameter(event,kEventParamDirectObject,typeEventHotKeyID,NULL,sizeof id,NULL,&id) ||
+        id.signature!=0x4c554e49 || id.id<1 || id.id>3) return eventNotHandledErr;
+    pending=id.id;
+    return noErr;
+}
+int32_t lunifier_pending(void) {
+    int32_t value=pending;
+    pending=0;
+    return value;
+}
+int32_t lunifier_keys(int32_t enabled) {
+    pending=0;
+    for(int i=0;i<3;i++) if(keys[i]) { UnregisterEventHotKey(keys[i]); keys[i]=NULL; }
+    if(handler) { RemoveEventHandler(handler); handler=NULL; }
+    if(!enabled) return 1;
+    EventTypeSpec spec={kEventClassKeyboard,kEventHotKeyPressed};
+    if(InstallApplicationEventHandler(shortcut,1,&spec,NULL,&handler)) return 0;
+    UInt32 codes[]={kVK_ANSI_1,kVK_ANSI_2,kVK_ANSI_3};
+    for(UInt32 i=0;i<3;i++) {
+        EventHotKeyID id={0x4c554e49,i+1};
+        if(RegisterEventHotKey(codes[i],controlKey|optionKey,id,GetApplicationEventTarget(),0,&keys[i])) {
+            lunifier_keys(0);
+            return 0;
+        }
+    }
+    return 1;
+}
