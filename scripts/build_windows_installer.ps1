@@ -16,19 +16,13 @@ Write-Host "===================================================" -ForegroundColo
 Write-Host "  Lunifier Windows Package Builder ($editionName)" -ForegroundColor Cyan
 Write-Host "===================================================" -ForegroundColor Cyan
 
-# 1. Build and Publish Native .NET 9 Binary
-Write-Host "[1/3] Building & Publishing Native .NET 9 Binary..." -ForegroundColor Yellow
-$localDotnet = Join-Path $env:LocalAppData "Microsoft\dotnet\dotnet.exe"
-if (Test-Path $localDotnet) {
-    $dotnetExe = $localDotnet
-    $env:DOTNET_ROOT = Join-Path $env:LocalAppData "Microsoft\dotnet"
-    $env:PATH = "$env:DOTNET_ROOT;$env:PATH"
-} else {
-    $dotnetExe = "dotnet"
-}
+# 1. Build and Publish Native .NET 10 Binary
+Write-Host "[1/3] Building & Publishing Native .NET 10 Binary..." -ForegroundColor Yellow
+# Respect the SDK selected by the caller instead of preferring a stale local SDK.
+$dotnetExe = (Get-Command dotnet -CommandType Application | Select-Object -First 1).Source
 
 $csprojPath = Join-Path $rootDir "src\windows\Lunifier.Windows\Lunifier.Windows.csproj"
-$buildArgs = @("publish", "-c", "Release", $csprojPath, "-r", "win-x64", "--self-contained", "false", "-p:PublishSingleFile=true", "-o", $distWindowsDir)
+$buildArgs = @("publish", "-c", "Release", $csprojPath, "-r", "win-x64", "--self-contained", "true", "-p:IncludeNativeLibrariesForSelfExtract=true", "-p:PublishSingleFile=true", "-o", $distWindowsDir)
 if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }

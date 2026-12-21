@@ -41,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 10.0.x
       - run: dotnet run --project tests/windows -c Release
       - shell: pwsh
         run: |
@@ -70,6 +70,7 @@ jobs:
                 throw "Expected bundled runtime, got $runtime"
               }
               if (!$app.MainWindowTitle.Contains("Lunifier")) { throw "No Lunifier window" }
+              if ((Get-Item $runtime).VersionInfo.FileMajorPart -ne 10) { throw "Expected .NET 10" }
               Write-Output "Started $($app.MainWindowTitle) with $runtime"
             } finally {
               if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() }
@@ -100,10 +101,11 @@ jobs:
           sed -i '/-portable.zip$/d' SHA256SUMS.txt
           sha256sum *-portable.zip >> SHA256SUMS.txt
           gh release upload v2.2.4 *-portable.zip SHA256SUMS.txt --clobber
+          sed -i '/^\*\*Windows users\*\*/d' original.md
           sed 's/Windows x64 requires .NET 9 Desktop Runtime./The original smaller Windows ZIPs require .NET 9 Desktop Runtime./' original.md > notes.md
           if ! grep -q 'x64-portable.zip' notes.md; then
             {
-              echo '**Windows users** — Download [the portable ZIP](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-x64-portable.zip) or [portable without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-nobtsync-x64-portable.zip). Extract and run Lunifier.exe. Both include the .NET runtime.'
+              echo '**Windows users** — Download [the portable ZIP](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-x64-portable.zip) or [portable without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Windows-2.2.4-nobtsync-x64-portable.zip). Extract and run Lunifier.exe. Both include .NET 10 LTS. No separate installation is needed.'
               echo
               cat notes.md
             } > updated.md
