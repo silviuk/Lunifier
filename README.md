@@ -30,6 +30,12 @@ Move your mouse to the edge of the screen to switch your Logitech keyboard and m
 
 Each computer has its own Easy-Switch channel. Move to a highlighted edge to switch your keyboard and mouse to the next computer.
 
+## Windows
+
+[Microsoft Store](https://apps.microsoft.com/detail/9NZNG4TW7JDB) · [Setup and portable ZIP](https://silviuk.github.io/Lunifier/#installation)
+
+Setup checks for .NET 10 and downloads it if needed. The portable ZIP includes it.
+
 ## Get started
 
 1. Pair your compatible keyboard and mouse with each computer on its own Easy-Switch channel.
@@ -38,7 +44,7 @@ Each computer has its own Easy-Switch channel. Move to a highlighted edge to swi
 
 ### Debian / Ubuntu
 
-Download the latest `.deb` from Releases, or use the [APT installation instructions](https://silviuk.github.io/Lunifier/#installation).
+[Download the Debian package](https://silviuk.github.io/Lunifier/#installation). Open the file to install it, then reconnect your receiver.
 
 ## Before you start
 
