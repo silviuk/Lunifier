@@ -12,3 +12,5 @@ for mode in yes no; do
     adb exec-out screencap -p > "android-$mode.png"
 done
 adb shell cat /sdcard/desk.xml | grep -q 'Logitech USB'
+
+python3 tests/android-controls.py

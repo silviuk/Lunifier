@@ -44,6 +44,17 @@ object Desk {
 }
 
 class MainActivity : ComponentActivity() {
+    private var launchChannel by mutableIntStateOf(0)
+    private fun readShortcut(intent: Intent?) {
+        val number=intent?.action?.removePrefix(packageName+".channel.")?.toIntOrNull()
+        if (number!=null && number in 1..3 && intent?.action=="$packageName.channel.$number") launchChannel=number
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readShortcut(intent)
+    }
+
     private var shortcut: ((Int)->Unit)? = null
     override fun onKeyDown(code: Int, event: android.view.KeyEvent): Boolean {
         if (event.isCtrlPressed && event.isAltPressed && code in 8..10) {
@@ -56,6 +67,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
+        if(state==null) readShortcut(intent)
+        val shortcuts=getSystemService(android.content.pm.ShortcutManager::class.java)
+        try {
+            shortcuts?.dynamicShortcuts=(1..3).map { channel ->
+                android.content.pm.ShortcutInfo.Builder(this,"channel$channel")
+                    .setShortLabel("Channel $channel")
+                    .setIntent(Intent(this,MainActivity::class.java).setAction("$packageName.channel.$channel"))
+                    .build()
+            }
+        } catch (_: IllegalStateException) { /* User profile is locked. */ }
+          catch (_: SecurityException) { /* Managed profile. */ }
         val prefs = getPreferences(MODE_PRIVATE)
         setContent {
             fun number(key: String, max: Int) = prefs.getInt(key,0).coerceIn(0,max)
@@ -89,11 +111,18 @@ class MainActivity : ComponentActivity() {
                 fun name(i: Int) = names[i-1].trim().ifEmpty { "channel $i" }
                 fun enabled(i: Int) = !busy && Desk.allowed(usb,home,i,ip)
                 fun ask(i: Int) { if(pending==0 && enabled(i)) pending=i }
+                LaunchedEffect(launchChannel) {
+                    if (launchChannel != 0) {
+                        if(enabled(launchChannel)) ask(launchChannel)
+                        else status="Check the connection and local channel first."
+                        launchChannel=0
+                    }
+                }
                 SideEffect { shortcut = { ask(it) } }
                 val manager=getSystemService(UsbManager::class.java)
                 fun receiver(channel: Int?) {
                     if (manager==null) { report("USB host unavailable."); return }
-                    val device=Receiver.find(manager,family).singleOrNull()
+                    val device=try { Receiver.find(manager,family).singleOrNull() } catch (_: SecurityException) { report("USB access is restricted."); return }
                     if(device==null) { report("Connect one matching Bolt or Unifying receiver over USB."); return }
                     if(!manager.hasPermission(device)) {
                         try {
@@ -128,7 +157,7 @@ class MainActivity : ComponentActivity() {
                             }
                             OutlinedButton({receiver(null)},enabled=!busy) { Text("Check devices") }
                         } else {
-                            OutlinedTextField(ip,{ ip=it.take(15); status="Choose a channel."; prefs.edit().putString("ip",ip).apply() },
+                            OutlinedTextField(ip,{ ip=it; status="Choose a channel."; prefs.edit().putString("ip",ip).apply() },
                                 label={Text("KVM address")},placeholder={Text("192.168.1.10")},
                                 enabled=!busy,singleLine=true,isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
                         }
@@ -176,7 +205,7 @@ class MainActivity : ComponentActivity() {
                             }
                             history.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
                             Text("Lunifier 3 · Preview 4")
-                            TextButton({startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/silviuk/Lunifier")))}) { Text("GitHub and support") }
+                            TextButton({try {startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/silviuk/Lunifier")))} catch (_: android.content.ActivityNotFoundException) { report("Open github.com/silviuk/Lunifier in a browser.") }}) { Text("GitHub and support") }
                         }
                     }
                     if (pending!=0) AlertDialog(onDismissRequest={pending=0},title={Text("Switch to "+name(pending)+"?")},
