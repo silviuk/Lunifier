@@ -11,6 +11,6 @@ if exist "%~dp0dist\windows\Lunifier.exe" (
             set "PATH=%LocalAppData%\Microsoft\dotnet;%PATH%"
         )
     )
-    dotnet build -c Release "%~dp0src\windows\Lunifier.sln"
-    start "" "%~dp0src\windows\Lunifier.Windows\bin\Release\net9.0-windows10.0.19041.0\win-x64\Lunifier.exe"
+    dotnet publish -c Release "%~dp0src\windows\Lunifier.Windows\Lunifier.Windows.csproj" -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o "%~dp0dist\windows" || exit /b 1
+    start "" "%~dp0dist\windows\Lunifier.exe"
 )

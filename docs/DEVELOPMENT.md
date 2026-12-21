@@ -4,7 +4,7 @@ Use the [2.0 branch](https://github.com/silviuk/Lunifier/tree/2.0) for the nativ
 
 ### 1. Windows 11 Native Setup
 1. Clone or extract the repository.
-2. Run `setup_windows.bat` (builds the native .NET 9 solution and publishes single-file `Lunifier.Windows.exe` to `dist\windows\`).
+2. Run `setup_windows.bat` (builds the native .NET 10 solution and publishes single-file `Lunifier.exe` to `dist\windows\`).
 3. Run `run_gui.bat` to open the Windows 11 Fluent settings UI, or `install_windows.ps1` to install shortcuts and startup integration.
 
 ### 2. Ubuntu 24.04+ Native Setup (GTK4 + Libadwaita)

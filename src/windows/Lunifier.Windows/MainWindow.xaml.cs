@@ -100,7 +100,7 @@ namespace Lunifier.Windows
                 }
                 else
                 {
-                    AboutVersionText.Text = $"Version {verStr} (Windows 11 Native .NET 9)";
+                    AboutVersionText.Text = $"Version {verStr} (Windows 11 Native .NET 10)";
                     FooterVersionText.Text = $"Lunifier {verStr} Native for Windows 11";
                 }
 

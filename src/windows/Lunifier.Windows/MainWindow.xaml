@@ -364,14 +364,14 @@
                         <StackPanel HorizontalAlignment="Center" MaxWidth="560">
                             <Image Source="Resources/icon.png" Width="80" Height="80" Margin="0,0,0,15" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" />
                             <TextBlock Text="Lunifier" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="AboutVersionText" Text="Version 2.1.8 (Windows 11 Native .NET 9)" FontSize="13" Foreground="{DynamicResource SectionHeader}" HorizontalAlignment="Center" Margin="0,2,0,15" />
+                            <TextBlock x:Name="AboutVersionText" Text="Version 2.2.4 (Windows 11 Native .NET 10)" FontSize="13" Foreground="{DynamicResource SectionHeader}" HorizontalAlignment="Center" Margin="0,2,0,15" />
 
                             <TextBlock Text="Seamless Logitech Easy-Switch screen flow across systems without Wi-Fi or LAN." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,20" />
 
                             <Border Background="{DynamicResource SubtleBackground}" CornerRadius="6" Padding="15" Margin="0,0,0,20">
                                 <StackPanel>
                                     <TextBlock Text="Key Features &amp; Architecture:" FontWeight="SemiBold" Foreground="{DynamicResource SectionHeader}" Margin="0,0,0,8" />
-                                    <TextBlock Text="• Native .NET 9 WPF Windows 11 Engine with zero Python dependency" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
+                                    <TextBlock Text="• Windows app built with WPF and .NET 10 LTS" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                                     <TextBlock Text="• Zero-network Bluetooth RFCOMM P2P link with timed advertising" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                                     <TextBlock Text="• Strict Lunifier peer filtering and 1-click mutual pairing handshake" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
                                     <TextBlock Text="• Global hotkeys (Ctrl+Alt+1/2/3) for manual channel switching" Foreground="{DynamicResource TextPrimary}" Margin="0,0,0,4" />
