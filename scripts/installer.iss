@@ -3,7 +3,7 @@
 #define MyAppName "Lunifier"
 #endif
 #ifndef MyAppVersion
-#define MyAppVersion "2.2.4"
+#define MyAppVersion "2.2.5"
 #endif
 #define MyAppPublisher "silviuk"
 #define MyAppURL "https://github.com/silviuk/Lunifier"

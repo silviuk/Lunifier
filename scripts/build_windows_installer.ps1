@@ -1,5 +1,5 @@
 param (
-    [string]$version = "2.2.4",
+    [string]$version = "2.2.5",
     [switch]$NoBtSync,
     [switch]$InstallerOnly,
     [switch]$TestRuntimeDownload

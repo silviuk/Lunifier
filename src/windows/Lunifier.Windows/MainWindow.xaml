@@ -364,7 +364,7 @@
                         <StackPanel HorizontalAlignment="Center" MaxWidth="560">
                             <Image Source="Resources/icon.png" Width="80" Height="80" Margin="0,0,0,15" HorizontalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True" />
                             <TextBlock Text="Lunifier" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource TextPrimary}" HorizontalAlignment="Center" />
-                            <TextBlock x:Name="AboutVersionText" Text="Version 2.2.4 (Windows 11 Native .NET 10)" FontSize="13" Foreground="{DynamicResource SectionHeader}" HorizontalAlignment="Center" Margin="0,2,0,15" />
+                            <TextBlock x:Name="AboutVersionText" Text="Version 2.2.5 (Windows 11 Native .NET 10)" FontSize="13" Foreground="{DynamicResource SectionHeader}" HorizontalAlignment="Center" Margin="0,2,0,15" />
 
                             <TextBlock Text="Seamless Logitech Easy-Switch screen flow across systems without Wi-Fi or LAN." Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap" TextAlignment="Center" Margin="0,0,0,20" />
 

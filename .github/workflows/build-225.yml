@@ -1,7 +1,7 @@
-name: Test Lunifier 2.2.4
+name: Build Lunifier 2.2.5
 on:
   push:
-    branches: [test-release-2.2.4]
+    branches: [release-2.2.5]
 permissions:
   contents: read
 jobs:
@@ -16,7 +16,7 @@ jobs:
           sudo apt-get install -y python3-hid python3-pytest
           /usr/bin/python3 -m pytest -q
           bash -n setup_linux.sh
-          bash scripts/build_linux_packages.sh 2.2.4
+          bash scripts/build_linux_packages.sh 2.2.5
           for package in dist/*.deb; do
             dpkg-deb -f "$package" Depends | grep -w python3-hid
             dest=$(mktemp -d)
@@ -24,7 +24,7 @@ jobs:
             cmp packaging/linux/70-lunifier-hidpp.rules "$dest/etc/udev/rules.d/70-lunifier-hidpp.rules"
             test ! -f "$dest/etc/udev/rules.d/99-logitech-hidpp.rules"
             cd "$dest"
-            PYTHONPATH=usr/lib/python3/dist-packages /usr/bin/python3 -c 'from lunifier import hidpp, __version__; assert hidpp.hid and __version__ == "2.2.4"'
+            PYTHONPATH=usr/lib/python3/dist-packages /usr/bin/python3 -c 'from lunifier import hidpp, __version__; assert hidpp.hid and __version__ == "2.2.5"'
             cd -
           done
       - uses: actions/upload-artifact@v4
@@ -50,7 +50,7 @@ jobs:
             if ($suffix) { $extra = @("-p:DefineConstants=NO_BTSYNC") }
             dotnet publish src/windows/Lunifier.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true @extra -o "out$suffix"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            $zip = "Lunifier-Windows-2.2.4$suffix-x64-portable.zip"
+            $zip = "Lunifier-Windows-2.2.5$suffix-x64-portable.zip"
             Compress-Archive "out$suffix/Lunifier.exe" $zip
             Expand-Archive $zip "check$suffix"
             # Check the shipped executable, including its native WPF dependencies.
@@ -114,37 +114,22 @@ jobs:
           }
           ./scripts/build_windows_installer.ps1 -InstallerOnly -TestRuntimeDownload
           Test-LunifierSetup "dist/TestRuntimeDownload.exe" "download" ""
-          Test-LunifierSetup "dist/Lunifier-Setup-2.2.4.exe" "reuse" ""
+          Test-LunifierSetup "dist/Lunifier-Setup-2.2.5.exe" "reuse" ""
           ./scripts/build_windows_installer.ps1 -InstallerOnly -NoBtSync
-          Test-LunifierSetup "dist/Lunifier-Setup-2.2.4-nobtsync.exe" "reuse-no-sync" "-nobtsync"
+          Test-LunifierSetup "dist/Lunifier-Setup-2.2.5-nobtsync.exe" "reuse-no-sync" "-nobtsync"
+      - name: Package the self-contained Store payload
+        shell: pwsh
+        run: |
+          python -m pip install Pillow
+          dotnet publish src/windows/Lunifier.Windows -c Release -r win-x64 --self-contained true -p:PublishSingleFile=false -o dist/store-payload
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./scripts/build_msix.ps1 -Version 2.2.5.0 -SourceAppDir "$PWD/dist/store-payload" -OutputName Lunifier-2.2.5.0-store-x64.msix
+          if (!(Test-Path dist/store-payload/PresentationFramework.dll)) { throw "Missing desktop runtime" }
+          Copy-Item *.zip dist
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/Lunifier-Setup-*.exe
-  prerelease:
-    needs: [linux, windows]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export GH_REPO="$GITHUB_REPOSITORY"
-          test "$(gh release view v2.2.4 --json isPrerelease -q .isPrerelease)" = true
-          gh release view v2.2.4 --json body -q .body > original.md
-          gh release download v2.2.4 -p SHA256SUMS.txt
-          sed -i '/  Lunifier-Setup-.*\.exe$/d' SHA256SUMS.txt
-          sha256sum Lunifier-Setup-*.exe >> SHA256SUMS.txt
-          gh release upload v2.2.4 Lunifier-Setup-*.exe SHA256SUMS.txt --clobber
-          sed -i '/^\*\*Windows setup\*\*/d' original.md
-          {
-            echo '**Windows setup** — [Download the installer](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Setup-2.2.4.exe) or [setup without Bluetooth sync](https://github.com/silviuk/Lunifier/releases/download/v2.2.4/Lunifier-Setup-2.2.4-nobtsync.exe). Setup downloads the .NET 10 Desktop Runtime from Microsoft only if missing. Windows may ask for administrator approval. For offline use, choose a portable ZIP below.'
-            echo
-            cat original.md
-          } > updated.md
-          gh release edit v2.2.4 --notes-file updated.md
+          path: |
+            dist/Lunifier-Setup-*.exe
+            dist/*portable.zip
+            dist/*store-x64.msix

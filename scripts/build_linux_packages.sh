@@ -8,7 +8,7 @@ LINUX_SRC_DIR="$ROOT_DIR/src/linux/lunifier-adwaita"
 
 mkdir -p "$DIST_DIR"
 
-VERSION="${1:-2.2.4}"
+VERSION="${1:-2.2.5}"
 TARGET_EDITION="${2:-all}" # "standard", "nobtsync", or "all"
 
 build_edition() {
