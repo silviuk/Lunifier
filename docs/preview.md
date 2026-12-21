@@ -1,18 +1,20 @@
-# Trying Lunifier 3 · Preview 3
+# Trying Lunifier 3 · Preview builds
 
 Use [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) on a desk you rely on. The 3.0 branch is for trying the new interfaces. Close 2.x before testing to avoid competing edge detectors. Preview settings live separately.
 
 ## Choose a build
 
-While signed in to GitHub, download [Windows](https://github.com/silviuk/Lunifier/actions/runs/50750937753), [GNOME](https://github.com/silviuk/Lunifier/actions/runs/50751291511) or [Android and Apple builds](https://github.com/silviuk/Lunifier/actions/runs/50736399417). You can also build from this branch.
+Windows and Linux are on Preview 3. Android, macOS and iOS are on Preview 4.
+
+While signed in to GitHub, download [Windows](https://github.com/silviuk/Lunifier/actions/runs/50750937753), [GNOME](https://github.com/silviuk/Lunifier/actions/runs/50751291511), [Android](https://github.com/silviuk/Lunifier/actions/runs/50754528365) or [Apple builds](https://github.com/silviuk/Lunifier/actions/runs/50754730154). You can also build from this branch.
 
 | Platform | How to start | What you can try |
 | --- | --- | --- |
 | Windows x64 | Run Windows-Setup or extract WinUI-x64 and run Lunifier3.exe | WinUI 3, HID++, edge switching and KVM |
 | Linux | Install one .deb and start lunifier3, or extract GNOME.tar.gz, then run `python3 -m lunifier.desk` in the extracted folder | GTK 4 and libadwaita, HID++, edges under X11, KVM |
 | Android | Install the debug APK on a test device | Material 3, USB receiver and KVM |
-| macOS | Build LunifierMac in Xcode. The CI app is unsigned | SwiftUI, USB receiver and KVM |
-| iOS | Build Lunifier in Xcode or install the simulator build on an iPhone simulator | SwiftUI, Handoff request and KVM |
+| macOS | Build LunifierMac in Xcode. The CI app is unsigned | SwiftUI, USB receiver, display edges, menu bar and KVM |
+| iOS | Build Lunifier in Xcode or install the simulator build on an iPhone simulator | SwiftUI, Handoff, Shortcuts and KVM |
 
 For Ubuntu 24.04, install `python3-gi python3-hid gir1.2-gtk-4.0 gir1.2-adw-1`. For shortcuts and text transfer, add `python3-xlib xclip`. For monitor inputs, install `ddcutil`. Use your normal account with access to the Logitech hidraw devices. Keep using the channel buttons under Wayland.
 
@@ -30,7 +32,7 @@ Choose **Bluetooth only** or **USB receivers only** to avoid switching both type
 
 ## What's left to check
 
-This preview hasn't been signed or submitted to the Store or WinGet. The automated checks cover settings, protocol parsing, simulated switching, both themes and Windows setup. They can't tell us whether a real receiver moved both devices, how two different Bluetooth adapters handle the connection, or how the border overlay lines up on mixed-DPI displays. GNOME tray integration needs a live desktop with StatusNotifier support. Keep the physical channel buttons within reach.
+This preview hasn't been signed or submitted to the Store or WinGet. The Windows and Linux automated checks cover settings, protocol parsing, simulated switching, both themes and Windows setup. They can't tell us whether a real receiver moved both devices, how two different Bluetooth adapters handle the connection, or how the border overlay lines up on mixed-DPI displays. GNOME tray integration needs a live desktop with StatusNotifier support. Keep the physical channel buttons within reach.
 
 ## Try a receiver
 
@@ -62,13 +64,29 @@ Discovery fills in the address and port only. Pairing stays in system settings. 
 
 Text sharing is optional on both computers and resets on exit. Use a harmless test string first. Only plain text up to 4,096 characters is eligible. A different mouse or touchpad can also produce movement. The check cannot identify which device moved. Keep text sharing off when copying passwords or sensitive data.
 
-## Android, Mac and iPhone
+## Android, Mac and iPhone · Preview 4
 
-On Android with USB host support, connect a single Bolt or Unifying receiver. Select **Logitech USB**, then **Check devices**. If Android prompts, allow access and check again. A receiver reserved by Android may be unavailable. Lunifier leaves the system driver attached.
+Choose your connection first. For a TESmart KVM, enter its private IPv4 address. Give each channel a short name under **Channel names** or **Names and diagnostics**. The app remembers your choices. A confirmation shows the destination before a manual switch. **Diagnostics** keeps the last 60 status messages in memory. You can turn recording off, copy the log or clear it.
 
-On a Mac, select **Logitech USB** and check the receiver. macOS may require Input Monitoring permission. Both USB implementations check slots 1–6 for a matching Change Host reply before sending a switch command. They are experimental and still need physical testing.
+### Android
 
-On iPhone, choose **Handoff to Mac**, select a channel and continue the activity on the Mac. Review the channel there before confirming. This requires compatible signed builds on both devices, the same Apple developer team and Apple account, and Handoff enabled. The simulator build can show the UI but cannot validate that workflow. Direct Logitech control on iOS is unavailable.
+Use a phone or tablet with USB host support. Connect your receiver and choose **Logitech USB**. Pick Bolt or Unifying if you have both. Only one receiver may match the filter. Choose **Check devices** and accept the USB prompt, then check again. Android may reserve an interface for its own driver. Lunifier leaves it attached.
+
+**This device** disables that destination for USB switching. Leave it unset if you only use the phone as a remote. The receiver slot identifies a mouse or keyboard. The channel identifies the computer it should move to. Selecting a slot limits the request to that device.
+
+Long-press the launcher icon for channel shortcuts, or use Ctrl+Alt+1, 2 or 3 with Lunifier in front. Both paths ask for confirmation. Android has no background edge watcher.
+
+### macOS
+
+Select **Logitech USB** and check the receiver. macOS may ask for Input Monitoring. The same receiver filters and slot selection apply here. Set **This Mac** before assigning edges. Under **Displays and timing**, choose a display, map an edge, then use **Preview active edges**. Settings are saved per display. Switching starts off. Keep the physical buttons handy. Once enabled, touching a configured edge can move your devices without another prompt.
+
+With rearming enabled, move more than 50 points from the exit location to begin the cooldown. Double-touch requires moving away between touches. Closing the window, changing display arrangements or going to sleep disarms the edges. Use the menu bar icon to show Lunifier, request a channel, stop edge switching or quit. Global Control+Option+1, 2 and 3 shortcuts are opt-in. Login registration may require a signed app and approval in System Settings.
+
+### iPhone and iPad
+
+Use TESmart directly or choose **Handoff to Mac**. Select a channel and continue on the Mac within one minute. Check the Mac’s receiver and slot before confirming. Handoff requires compatible signed builds from the same Apple developer team, the same Apple account and Handoff enabled. With a hardware keyboard, try Control+Option+1, 2 or 3 in the app. In Shortcuts, **Review Lunifier channel** opens the app to review the selected channel.
+
+The iOS download is for Simulator. It cannot verify real Handoff or install on an iPhone. Direct Logitech USB control, system-wide pointer edges and background switching are unavailable in this build. Bluetooth cursor and clipboard handoff between computers remains a Windows and Linux X11 feature.
 
 ## Switching a monitor input
 
