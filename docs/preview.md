@@ -1,27 +1,43 @@
-# Trying Lunifier 3 · Preview 2
+# Trying Lunifier 3 · Preview 3
 
 Use [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) on a desk you rely on. The 3.0 branch is for trying the new interfaces. Close 2.x before testing to avoid competing edge detectors. Preview settings live separately.
 
 ## Choose a build
 
-While signed in to GitHub, download [Windows and GNOME builds](https://github.com/silviuk/Lunifier/actions/runs/50737297524) or [Android and Apple builds](https://github.com/silviuk/Lunifier/actions/runs/50736399417). You can also build from this branch.
+While signed in to GitHub, download [Windows](https://github.com/silviuk/Lunifier/actions/runs/50750937753), [GNOME](https://github.com/silviuk/Lunifier/actions/runs/50751291511) or [Android and Apple builds](https://github.com/silviuk/Lunifier/actions/runs/50736399417). You can also build from this branch.
 
 | Platform | How to start | What you can try |
 | --- | --- | --- |
-| Windows x64 | Extract WinUI-x64 and run Lunifier3.exe | WinUI 3, HID++, edge switching and KVM |
-| Linux | Extract GNOME.tar.gz, then run `python3 -m lunifier.desk` in the extracted folder | GTK 4 and libadwaita, HID++, edges under X11, KVM |
+| Windows x64 | Run Windows-Setup or extract WinUI-x64 and run Lunifier3.exe | WinUI 3, HID++, edge switching and KVM |
+| Linux | Install one .deb and start lunifier3, or extract GNOME.tar.gz, then run `python3 -m lunifier.desk` in the extracted folder | GTK 4 and libadwaita, HID++, edges under X11, KVM |
 | Android | Install the debug APK on a test device | Material 3, USB receiver and KVM |
 | macOS | Build LunifierMac in Xcode. The CI app is unsigned | SwiftUI, USB receiver and KVM |
 | iOS | Build Lunifier in Xcode or install the simulator build on an iPhone simulator | SwiftUI, Handoff request and KVM |
 
 For Ubuntu 24.04, install `python3-gi python3-hid gir1.2-gtk-4.0 gir1.2-adw-1`. For shortcuts and text transfer, add `python3-xlib xclip`. For monitor inputs, install `ddcutil`. Use your normal account with access to the Logitech hidraw devices. Keep using the channel buttons under Wayland.
 
+## Moving from 2.2.5
+
+The Windows installer has its own folder and uninstaller. It downloads the Microsoft .NET 10 desktop runtime if needed. The portable ZIP includes the runtime. The unsigned MSIX is a packaging check only. On Ubuntu 24.04, run `sudo apt install ./Lunifier-3-preview3-standard.deb` from the directory containing the package. Reconnect your receiver if your session hasn't picked up the new access rules.
+
+To leave Bluetooth handoff out of the interface, select **Disable Bluetooth sync** in setup or install the **nosync** Debian variant. The variants replace each other. You can also launch either desktop app with `--no-btsync`. The code is still bundled. You can still switch a mouse paired directly over Bluetooth.
+
+Choose **Startup → Import 2.x layout and timing** under Settings on Linux or in the Windows main window. This replaces the preview's display assignments, local channel, computer name, timing, pointer preference and Bluetooth port. It leaves 2.x settings alone. The Store's private app data may be out of reach. If import fails, set the edges by hand. Check your displays after docking or rearranging screens. The layout uses the order reported by the OS.
+
+Select **Preview active edges** to see where to aim. You can adjust the central area, delay and cooldown separately. With **Require two separate touches**, move away before returning to the same edge. An edge pointed at this computer prevents activation. Start at sign-in, start hidden and resume edge switching are independent choices. Before moving a portable folder, turn off launch at sign-in.
+
+Choose **Bluetooth only** or **USB receivers only** to avoid switching both types. On Linux, select **Solaar** explicitly if you use it. The direct backend skips devices that fail verification. It won't silently retry through a different backend. Check **Diagnostics** for recent messages and remove identifiers before sharing logs.
+
+## What's left to check
+
+This preview hasn't been signed or submitted to the Store or WinGet. The automated checks cover settings, protocol parsing, simulated switching, both themes and Windows setup. They can't tell us whether a real receiver moved both devices, how two different Bluetooth adapters handle the connection, or how the border overlay lines up on mixed-DPI displays. GNOME tray integration needs a live desktop with StatusNotifier support. Keep the physical channel buttons within reach.
+
 ## Try a receiver
 
 1. Keep a second way to control the computer handy. Check you can switch back with the physical button first.
 2. Select **Logi Bolt** or **Unifying** and choose **Check devices**. Wake any sleeping devices. The app attempts to move all matching, verified devices together.
 3. Set **This computer** to the channel you're on. Choose another channel and cancel first. Then confirm only if you're ready to move the keyboard and mouse.
-4. Choose one edge and a destination channel. Enable the switch, then hold the pointer at the middle of that edge on the primary display. Turn it back on after each use or enable automatic rearming.
+4. Choose one edge and a destination channel. Enable the switch, then hold the pointer at the middle of that edge on the selected display. Turn it back on after each use or enable automatic rearming.
 
 A sent report means the operating system accepted it. Check the actual destination on the other computer. A partial switch is possible. Use the physical buttons to recover. Huawei ScreenHop is discovery only because an earlier experimental write disrupted input.
 
@@ -33,14 +49,16 @@ Use a compatible 8×1 unit on a trusted private network. Enter its IPv4 address,
 
 On Windows and Linux X11, enable **Global shortcuts** for Ctrl+Alt+1, 2 or 3. A shortcut opens the same confirmation as the channel button. Windows puts an icon in the notification area. GNOME needs a StatusNotifier or AppIndicator extension. If the desktop hasn't registered the icon, Lunifier keeps the window visible.
 
-The edge switch starts off. **Rearm after the pointer returns** keeps it active after successful sends. The guard waits for movement of more than 50 pixels from the exit point or a Bluetooth return, then applies a cooldown. A failed or partial send disarms it. Use the channel buttons under Wayland.
+The edge switch starts off unless you opt into restoring it at launch. **Rearm after the pointer returns** keeps it active after successful sends. The guard waits for movement of more than 50 pixels from the exit point or a Bluetooth return, then applies a cooldown. A failed or partial send disarms it. Use the channel buttons under Wayland.
 
 ## Bluetooth handoff on Windows and Linux X11
 
 1. Pair the two computers in system Bluetooth settings. Close 2.x and choose the matching Logitech connection on each.
-2. Select **Show this computer’s Bluetooth address**. Enter that address on the other computer. Set each computer’s local and remote channels to match the physical pairing.
-3. Enable **Align cursor over Bluetooth** on both. The lower channel listens on RFCOMM port 5. The higher channel connects. Check for **Connected** on both before testing.
+2. Choose **Share address for 60 seconds** on one computer and **Find nearby computers** on the other. On Linux, discovery needs BlueZ and python3-bleak. Nearby devices can see your address, port and a shortened name during sharing. Select a result and verify the address against the system settings. You can also use **Show this computer’s Bluetooth address** and enter it manually. Repeat on the other computer. Set each computer’s local and remote channels to match the physical pairing.
+3. Enable **Connect over Bluetooth** on both. Use **Move pointer on arrival** for cursor alignment. The lower channel listens on the selected RFCOMM port (default 5). Both computers must use the same port. The higher channel connects. Check for **Connected** on both before testing.
 4. Switch at an edge and keep moving the mouse on arrival. Within two seconds, motion on the destination lets Lunifier place the cursor at the opposite edge. A manual switch leaves the cursor in place.
+
+Discovery fills in the address and port only. Pairing stays in system settings. Lunifier 3 does not use 2.x's automatic pairing or probe unrelated computers over RFCOMM. Use a 3.x preview on both sides.
 
 Text sharing is optional on both computers and resets on exit. Use a harmless test string first. Only plain text up to 4,096 characters is eligible. A different mouse or touchpad can also produce movement. The check cannot identify which device moved. Keep text sharing off when copying passwords or sensitive data.
 
