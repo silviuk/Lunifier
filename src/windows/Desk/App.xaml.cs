@@ -34,11 +34,13 @@ sealed partial class PanelView
     readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
     readonly TextBlock status = Label("Choose a connection and find your devices.");
     readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
-    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"]);
+    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1","Monitor input · primary display (DDC/CI)"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=150, Maximum=1500, StepFrequency=50,Value=350 };
-    readonly ToggleSwitch enabled = new() { Header="Switch once at the screen edge" };
+    readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
+    readonly ToggleSwitch repeat = new() { Header="Rearm after the pointer returns" };
+    (string Edge, int X, int Y)? parked;
     readonly Dictionary<string,ComboBox> edges = new();
     readonly List<Button> channels = new();
     readonly HidppEngine engine = new();
@@ -48,6 +50,7 @@ sealed partial class PanelView
     public async Task Check() {
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
+        if(!DisplayInput.Supports("vcp(60(0f 11 12))",2) || DisplayInput.Supports("vcp(60(0f 11))",3) || DisplayInput.Supports("160(11)",2)) throw new Exception();
         var reply=new byte[20];
         reply[0]=17; reply[1]=2; reply[3]=13; reply[4]=8;
         if(!HidppEngine.Matches(reply,20,2) || HidppEngine.Matches(reply,20,1) || HidppEngine.Matches(reply,4,2)) throw new Exception();
@@ -123,7 +126,8 @@ sealed partial class PanelView
         body.Children.Add(layout);
         body.Children.Add(delay);
         body.Children.Add(enabled);
-        body.Children.Add(Label("Turn this back on after each switch. Use the middle of an edge on your primary screen."));
+        body.Children.Add(repeat);
+        body.Children.Add(Label("Use the middle of an edge on your primary screen. With rearming off, this works once."));
         AddLink();
         Heading("Appearance",21);
         body.Children.Add(theme);
@@ -132,7 +136,7 @@ sealed partial class PanelView
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
                 delay.Value=Math.Clamp(p.Delay,150,1500);ip.Text=p.Address??"";
-                provider.SelectedIndex=Math.Clamp(p.Provider,0,4);
+                provider.SelectedIndex=Math.Clamp(p.Provider,0,5);
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
             }
         } catch {status.Text="Couldn’t load the preview settings.";}
@@ -140,12 +144,13 @@ sealed partial class PanelView
         theme.SelectionChanged+=(_,_)=>Save();
         ip.TextChanged+=(_,_)=>Update();
         delay.ValueChanged+=(_,_)=>Update();
-        enabled.Toggled+=(_,_)=>Update();
+        enabled.Toggled+=(_,_)=>{if(!enabled.IsOn)parked=null;Update();};
+        repeat.Toggled+=(_,_)=>{if(!repeat.IsOn)enabled.IsOn=false;};
         Update();
     }
     IProvider Backend() => provider.SelectedIndex switch {
         1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),
-        3=>new Huawei(),4=>new Tesmart(ip.Text),_=>new Logitech(engine,null)
+        3=>new Huawei(),4=>new Tesmart(ip.Text),5=>new DisplayInput(),_=>new Logitech(engine,null)
     };
     void Save() {
         Root.RequestedTheme=(ElementTheme)theme.SelectedIndex;
@@ -165,19 +170,24 @@ sealed partial class PanelView
         bool kvm=provider.SelectedIndex==4;
         ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
         for(int i=0;i<3;i++) {
-            bool here=i==home.SelectedIndex;
-            channels[i].Content=here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
+            bool here=i==home.SelectedIndex && provider.SelectedIndex<4;
+            channels[i].Content=provider.SelectedIndex==5 ? DisplayInput.Names[i] : here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
             channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3 && (!kvm || Tesmart.Valid(ip.Text));
         }
         var config=new AppConfig { MyChannel=home.SelectedIndex+1, TriggerEdge="", HoldDelayMs=(int)delay.Value };
         config.EdgeChannels=edges.ToDictionary(x=>x.Key,x=>x.Value.SelectedIndex==0?(int?)null:x.Value.SelectedIndex);
         enabled.IsEnabled=provider.SelectedIndex<3 && config.EdgeChannels.Values.Any(v=>v!=null) && !config.EdgeChannels.Values.Contains(config.MyChannel);
+        repeat.IsEnabled=enabled.IsEnabled;
         if(!enabled.IsEnabled) enabled.IsOn=false;
         if(!enabled.IsOn || busy)return;
         config.SetMonitorConfig("0",true,config.EdgeChannels);
         var current=new EdgeDetector(config);
-        current.OnTriggerCallback=(edge,_,_,ratio,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) await Switch(target,false,edge,ratio);
+        if(parked is {} pos) current.NotifySwitchedOut(pos.Edge,pos.X,pos.Y);
+        current.OnTriggerCallback=(edge,x,y,ratio,_,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
+            if(current==detector && config.EdgeChannels.TryGetValue(edge,out var requested) && requested is int target) {
+                if(repeat.IsOn) parked=(edge,x,y);
+                await Switch(target,false,edge,ratio);
+            }
         });
         detector=current;
         detector.Start();
@@ -191,23 +201,26 @@ sealed partial class PanelView
     }
     async Task Switch(int channel,bool manual,string edge="manual",double ratio=0.5) {
         if(prompt || closed || !channels[channel-1].IsEnabled)return;
-        if(busy || channel==home.SelectedIndex+1 || provider.SelectedIndex==3)return;
-        enabled.IsOn=false;
+        if(busy)return;
+        if(manual || !repeat.IsOn)enabled.IsOn=false;
         var backend=Backend();
         if(manual) {
-            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",
-                Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
+            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=backend is DisplayInput ? $"Switch primary display to {DisplayInput.Names[channel-1]}?" : $"Switch to channel {channel}?",
+                Content=backend is DisplayInput ? "This can blank the screen. Use the monitor buttons to return. USB devices may stay on this computer." : "Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
             prompt=true;
             try { if(await ask.ShowAsync()!=ContentDialogResult.Primary)return; }
             finally {prompt=false;}
         }
         var link=peer;
+        bool success=false;
         await Run(async ()=>{
             var result=await backend.Send(channel);
+            success=backend is Logitech {AllSent:true};
             if(!closed && link!=null && link==peer && backend is Logitech {AllSent:true} &&
                 remote.SelectedIndex+1==channel && link.IsConnected)
                 await Task.Run(()=>link.ConfirmSwitch(channel,edge,ratio,()=>ReadText(link)));
             return result;
         });
+        if(!success && !closed)enabled.IsOn=false;
     }
 }

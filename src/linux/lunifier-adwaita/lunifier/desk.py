@@ -9,6 +9,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
 from .providers import providers, Tesmart, private_ip
 from .edge_detector import ScreenEdgeDetector
+from .display_input import DisplayInput
 from .paired import PairedLink, entry, valid_peer, safe_text
 from .clipboard import ClipboardManager, CursorManager
 from .monitors import get_monitors, get_virtual_desktop_bounds
@@ -62,7 +63,7 @@ class Desk(Adw.ApplicationWindow):
         hardware = Adw.PreferencesGroup(title="Devices")
         page.add(hardware)
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
-                                    "Unifying", "Huawei WYN · discovery only", "TESmart 8×1"])
+                                    "Unifying", "Huawei WYN · discovery only", "TESmart 8×1", "Monitor input · ddcutil display 1"])
         self.ip = Adw.EntryRow(title="KVM address · unencrypted TCP 5000")
         self.ip.set_text(str(cfg.get("ip", "")))
         hardware.add(self.ip)
@@ -75,8 +76,12 @@ class Desk(Adw.ApplicationWindow):
         self.home = combo(edges, "This computer", channels)
         self.edges = [combo(edges, name, ["Off"] + channels) for name in EDGES]
         self.delay = combo(edges, "Edge delay", ["350 ms", "150 ms", "600 ms", "1 second"])
-        self.enabled = Adw.SwitchRow(title="Switch once at the screen edge")
+        self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
         edges.add(self.enabled)
+        self.parked = None
+        self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
+        edges.add(self.repeat)
+        self.repeat.connect("notify::active", lambda row, *_: None if row.get_active() else self.enabled.set_active(False))
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
         self.tray = LunifierTray(self.present, self.close)
@@ -204,10 +209,12 @@ class Desk(Adw.ApplicationWindow):
                     and getattr(backend, "all_sent", False)):
                 peer.confirm_switch(channel, edge, ratio, read)
             return result
-        self.run(send)
+        self.run(send, backend if edge != "manual" and self.repeat.get_active() else None)
 
     def backend(self):
         i = self.provider.get_selected()
+        if i == 5:
+            return DisplayInput()
         return Tesmart(self.ip.get_text()) if i == 4 else self.backends[i]
 
     def close_desk(self, *_):
@@ -228,8 +235,9 @@ class Desk(Adw.ApplicationWindow):
         here = self.home.get_selected() + 1
         self.ip.set_visible(mode == 4)
         for n, row in enumerate(self.rows, 1):
-            row.set_subtitle("This computer" if n == here else "Switch")
-            row.set_sensitive(n != here and mode != 3 and not self.busy and
+            row.set_title(DisplayInput.names[n-1] if mode == 5 else f"Channel {n}")
+            row.set_subtitle("This computer" if n == here and mode < 4 else "Switch")
+            row.set_sensitive((n != here or mode >= 4) and mode != 3 and not self.busy and
                               (mode != 4 or private_ip(self.ip.get_text())))
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
@@ -249,7 +257,10 @@ class Desk(Adw.ApplicationWindow):
         self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
         allowed = bool(mapping) and mode < 3 and here not in mapping.values() and x11
         self.enabled.set_sensitive(allowed)
-        self.enabled.set_subtitle("Use the middle of a primary screen edge. Turn this back on after each switch." if x11
+        self.repeat.set_sensitive(allowed)
+        if not self.enabled.get_active():
+            self.parked = None
+        self.enabled.set_subtitle("Use the middle of a primary screen edge. With rearming off, this works once." if x11
                                   else "Global edges require X11. Use the channel buttons on Wayland.")
         if not allowed:
             self.enabled.set_active(False)
@@ -257,12 +268,16 @@ class Desk(Adw.ApplicationWindow):
             detector = ScreenEdgeDetector(active_edges=list(mapping),
                 hold_delay_ms=[350,150,600,1000][self.delay.get_selected()],
                 monitor_configs={"0": {"enabled": True, "edges": mapping}},
-                on_trigger_callback=lambda edge, x, y, ratio, *_: GLib.idle_add(self.trigger, detector, mapping.get(edge), edge, ratio))
+                on_trigger_callback=lambda edge, x, y, ratio, *_: GLib.idle_add(self.trigger, detector, mapping.get(edge), edge, ratio, x, y))
+            if self.parked:
+                detector.notify_switched_out(*self.parked)
             self.detector = detector
             detector.start()
 
-    def trigger(self, detector, channel, edge="manual", ratio=0.5):
+    def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):
         if detector is self.detector and channel and self.rows[channel-1].get_sensitive():
+            if self.repeat.get_active():
+                self.parked = (edge, x, y)
             self.switch(self.backend(), channel, edge, ratio)
         return False
 
@@ -273,6 +288,9 @@ class Desk(Adw.ApplicationWindow):
         self.enabled.set_active(False)
         dialog = Adw.AlertDialog(heading=f"Switch to channel {channel}?",
                                  body="Use the physical channel button to return if needed.")
+        if self.provider.get_selected() == 5:
+            dialog.set_heading(f"Switch display 1 to {DisplayInput.names[channel-1]}?")
+            dialog.set_body("This can blank the screen. Use the monitor buttons to return. USB devices may stay on this computer.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("send", "Switch")
         dialog.set_close_response("cancel")
@@ -285,24 +303,29 @@ class Desk(Adw.ApplicationWindow):
         dialog.connect("response", answer)
         dialog.present(self)
 
-    def run(self, action):
+    def run(self, action, repeat_backend=None):
         if self.busy or self.closed:
             return
-        self.enabled.set_active(False)
+        if not repeat_backend:
+            self.enabled.set_active(False)
         self.busy = True
         self.update()
         self.info.set_title("Working…")
         def worker():
+            sent = False
             try:
                 result = action()
+                sent = bool(repeat_backend and repeat_backend.all_sent)
             except Exception as exc:
                 result = f"Couldn’t complete the request. {exc}"
-            GLib.idle_add(self.finish, result)
+            GLib.idle_add(self.finish, result, sent)
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish(self, message):
+    def finish(self, message, sent=False):
         self.busy = False
         if not self.closed:
+            if not sent:
+                self.enabled.set_active(False)
             self.info.set_title(message)
             self.update()
         return False

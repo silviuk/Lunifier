@@ -66,5 +66,24 @@ w.ip.set_text("8.8.8.8")
 assert not any(row.get_sensitive() for row in w.rows)
 w.ip.set_text("10.0.1.1")
 assert w.rows[0].get_sensitive()
+w.provider.set_selected(5)
+assert w.rows[1].get_title()=="HDMI 1" and all(row.get_sensitive() for row in w.rows)
+assert not w.enabled.get_sensitive()
+w.provider.set_selected(1)
+w.edges[0].set_selected(1)
+with patch("lunifier.desk.ScreenEdgeDetector") as detector, patch.object(w.backend(), "send", return_value="Sent"):
+    w.repeat.set_active(True)
+    w.enabled.set_active(True)
+    w.backend().all_sent=True
+    w.trigger(w.detector, 1, "left", 0.5, 0, 100)
+    while w.busy:
+        GLib.MainContext.default().iteration(True)
+    assert w.enabled.get_active()
+    detector.return_value.notify_switched_out.assert_called_with("left", 0, 100)
+    w.backend().all_sent=False
+    w.trigger(w.detector, 1, "left", 0.5, 0, 100)
+    while w.busy:
+        GLib.MainContext.default().iteration(True)
+    assert not w.enabled.get_active()
 w.close()
 print("GNOME theme, state and provider checks passed")

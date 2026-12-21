@@ -60,3 +60,16 @@ def test_verify_identity_and_live_feature():
         assert not verify(99, dev)
         read.side_effect = [bytes([17, 2, 0, 13, 8]) + bytes(15)]
         assert verify(99, dev)
+
+
+def test_monitor_requests_only_advertised_input():
+    from lunifier.display_input import DisplayInput
+    display = DisplayInput()
+    with patch.object(display, "invoke", return_value="(vcp(10 60(0f 11) 62))") as invoke:
+        assert display.discover() == "DisplayPort 1 · HDMI 1"
+        assert "does not advertise" in display.send(3)
+        assert invoke.call_count == 2
+        display.send(2)
+        invoke.assert_called_with("setvcp", "60", "17")
+        with pytest.raises(ValueError):
+            display.send(4)
