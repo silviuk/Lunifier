@@ -1,0 +1,25 @@
+from gi.repository import GLib
+from lunifier.desk import Adw, Desk
+app = Adw.Application(application_id="io.github.silviuk.Lunifier.Test")
+app.register(None)
+w = Desk(app)
+w.present()
+assert not w.enabled.get_active()
+for theme in [1,2,0]:
+    w.theme.set_selected(theme)
+    for i in range(20):
+        GLib.MainContext.default().iteration(False)
+    if theme:
+        assert Adw.StyleManager.get_default().get_dark() == (theme==2)
+for i in range(3):
+    w.home.set_selected(i)
+    assert [row.get_sensitive() for row in w.rows] == [j != i for j in range(3)]
+w.provider.set_selected(3)
+assert not any(row.get_sensitive() for row in w.rows)
+w.provider.set_selected(4)
+w.ip.set_text("8.8.8.8")
+assert not any(row.get_sensitive() for row in w.rows)
+w.ip.set_text("10.0.1.1")
+assert w.rows[0].get_sensitive()
+w.close()
+print("GNOME theme, state and provider checks passed")
