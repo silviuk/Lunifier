@@ -1,0 +1,27 @@
+name: Lunifier
+options:
+  bundleIdPrefix: io.github.silviuk
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: 3.0.0
+    CURRENT_PROJECT_VERSION: 1
+    GENERATE_INFOPLIST_FILE: YES
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: Send channel changes to the KVM address you choose.
+    PRODUCT_BUNDLE_IDENTIFIER: io.github.silviuk.Lunifier
+targets:
+  LunifierMac:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources: [Lunifier.swift]
+  Lunifier:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources: [Lunifier.swift]
+    settings:
+      base:
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
