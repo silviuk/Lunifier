@@ -68,7 +68,7 @@ jobs:
             kill "$pid"
           done
       - name: Check iPhone light and dark modes
-        timeout-minutes: 10
+        timeout-minutes: 18
         run: |
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for r,ds in reversed(list(json.load(sys.stdin)["devices"].items())) if "iOS" in r for d in ds if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device"

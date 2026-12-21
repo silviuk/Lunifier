@@ -8,6 +8,7 @@ for mode in yes no; do
     sleep 4
     adb shell pidof "$app"
     adb shell uiautomator dump /sdcard/desk.xml
-    adb shell cat /sdcard/desk.xml | grep -q 'Switch to channel 3'
+    adb shell cat /sdcard/desk.xml | grep -q 'Switch to channel 1'
     adb exec-out screencap -p > "android-$mode.png"
 done
+adb shell cat /sdcard/desk.xml | grep -q 'Logitech USB'

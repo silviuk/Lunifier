@@ -1,0 +1,78 @@
+#include "Receiver.h"
+#include <IOKit/hid/IOHIDManager.h>
+#include <string.h>
+
+static int property(IOHIDDeviceRef d, CFStringRef key) {
+    CFTypeRef value = IOHIDDeviceGetProperty(d, key);
+    int number = 0;
+    if (value && CFGetTypeID(value)==CFNumberGetTypeID())
+        CFNumberGetValue(value,kCFNumberIntType,&number);
+    return number;
+}
+
+typedef struct { uint8_t slot, feature; } Answer;
+static void received(void *context, IOReturn code, void *sender, IOHIDReportType type,
+                     uint32_t reportID, uint8_t *bytes, CFIndex count) {
+    Answer *a = context;
+    if (code || type!=kIOHIDReportTypeInput || reportID!=17 || count!=20 ||
+        bytes[0]!=17 || bytes[1]!=a->slot || bytes[2] || bytes[3]!=13 ||
+        !bytes[4] || bytes[4]==255) return;
+    a->feature=bytes[4];
+}
+
+// Run off the main thread. Match only a single Logitech vendor collection.
+// A zero channel is a read-only feature search.
+int32_t lunifier_receiver(int32_t channel) {
+    if (channel<0 || channel>3) return -1;
+    IOHIDManagerRef manager = IOHIDManagerCreate(NULL,0);
+    if (!manager) return -1;
+    int vendor = 0x046d;
+    CFNumberRef vid = CFNumberCreate(NULL,kCFNumberIntType,&vendor);
+    const void *keys[]={CFSTR(kIOHIDVendorIDKey)}, *values[]={vid};
+    CFDictionaryRef match=CFDictionaryCreate(NULL,keys,values,1,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+    IOHIDManagerSetDeviceMatching(manager,match);
+    CFRelease(match);
+    CFRelease(vid);
+    CFSetRef devices=IOHIDManagerCopyDevices(manager);
+    int result=-1;
+    IOHIDDeviceRef target=NULL;
+    if (!devices || CFSetGetCount(devices)>128) goto done;
+    const void *list[128];
+    CFSetGetValues(devices,list);
+    for(CFIndex i=0;i<CFSetGetCount(devices);i++) {
+        IOHIDDeviceRef device=(IOHIDDeviceRef)list[i];
+        int pid=property(device,CFSTR(kIOHIDProductIDKey));
+        if (property(device,CFSTR(kIOHIDVendorIDKey))!=vendor ||
+            !(pid==0xc548 || pid==0xc547 || pid==0xc52b || pid==0xc532 || pid==0xc52f) ||
+            !IOHIDDeviceConformsTo(device,0xff00,2)) continue;
+        if(target) { result=-2; goto done; }
+        target=device;
+    }
+    if (!target || IOHIDDeviceOpen(target,0)!=kIOReturnSuccess) goto done;
+    uint8_t input[128]={0};
+    Answer answer={0};
+    CFRunLoopRef loop=CFRunLoopGetCurrent();
+    IOHIDDeviceScheduleWithRunLoop(target,loop,kCFRunLoopDefaultMode);
+    IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,received,&answer);
+    result=0;
+    for (uint8_t slot=1;slot<=6;slot++) {
+        answer=(Answer){slot,0};
+        uint8_t query[20]={17,slot,0,13,24,20};
+        if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20)) {result=-3;break;}
+        CFAbsoluteTime end=CFAbsoluteTimeGetCurrent()+0.25;
+        while(!answer.feature && CFAbsoluteTimeGetCurrent()<end)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,true);
+        if(!answer.feature) continue;
+        if(channel) {
+            uint8_t command[20]={17,slot,answer.feature,29,(uint8_t)(channel-1)};
+            if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,command,20)) {result=-3;break;}
+        }
+        result++;
+    }
+    IOHIDDeviceUnscheduleFromRunLoop(target,loop,kCFRunLoopDefaultMode);
+    IOHIDDeviceClose(target,0);
+done:
+    if(devices) CFRelease(devices);
+    CFRelease(manager);
+    return result;
+}
