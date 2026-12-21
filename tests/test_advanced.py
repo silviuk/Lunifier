@@ -34,3 +34,24 @@ def test_beacon_only_suggests_a_valid_address():
     for invalid in [data[:15], data + bytes(8), b"LUNI" + bytes(12),
                     data[:5] + bytes([31]) + data[6:], data[:6] + bytes(6) + data[12:]]:
         assert read_beacon(invalid) is None
+
+
+def test_solaar_requires_an_unambiguous_active_device():
+    from lunifier.providers import Solaar
+    engine = Mock()
+    engine._switch_via_solaar.return_value = True
+    backend = Solaar(engine)
+    one = Mock(solaar_name="MX", is_active=True, ambiguous_alias=False)
+    two = Mock(solaar_name="mx", is_active=True, ambiguous_alias=False)
+    with patch.object(backend, "devices", return_value=[one, two]):
+        backend.send(2)
+        assert not backend.all_sent
+        engine._switch_via_solaar.assert_not_called()
+    with patch.object(backend, "devices", return_value=[one]):
+        one.is_active = False
+        backend.send(2)
+        engine._switch_via_solaar.assert_not_called()
+        one.is_active = True
+        backend.send(2)
+        engine._switch_via_solaar.assert_called_once_with(one, 2, 1)
+        assert backend.all_sent

@@ -124,7 +124,9 @@ with patch("lunifier.desk.CursorManager") as cursor:
     assert w.parked is None
 w.close()
 os.environ["LUNIFIER_NO_BTSYNC"] = "1"
+assert not w.tray.sni_reg_id and not w.tray.menu_reg_id
 isolated = Desk(app)
+assert isolated.tray.sni_reg_id and isolated.tray.menu_reg_id
 assert isolated.stack.get_child_by_name("link") is None
 assert not isolated.link.get_sensitive()
 isolated.close()

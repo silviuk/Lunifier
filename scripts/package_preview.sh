@@ -1,5 +1,5 @@
 #!/bin/bash
-set -eu
+set -euo pipefail
 src=src/linux/lunifier-adwaita
 for variant in standard nosync; do
     root=$(mktemp -d)
@@ -42,4 +42,13 @@ EOF
     file="Lunifier-3-preview3-$variant.deb"
     dpkg-deb --root-owner-group --build "$root" "$file"
     dpkg-deb --info "$file"
+    extracted=$(mktemp -d)
+    dpkg-deb -x "$file" "$extracted"
+    test -x "$extracted/usr/bin/lunifier3"
+    test -f "$extracted/usr/lib/lunifier3/lunifier/desk.py"
+    if [ "$variant" = nosync ]; then
+        test -f "$extracted/usr/lib/lunifier3/lunifier/no-btsync"
+    else
+        test ! -f "$extracted/usr/lib/lunifier3/lunifier/no-btsync"
+    fi
 done

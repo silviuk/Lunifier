@@ -223,6 +223,14 @@ class LunifierTray:
 
         self._init_sni()
 
+    def close(self):
+        self.registered = False
+        if self.connection:
+            for handle in (self.sni_reg_id, self.menu_reg_id):
+                if handle:
+                    self.connection.unregister_object(handle)
+        self.sni_reg_id = self.menu_reg_id = 0
+
     def _init_sni(self):
         try:
             self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -278,6 +286,8 @@ class LunifierTray:
     def _on_register_finished(self, conn, res):
         try:
             conn.call_finish(res)
+            if not self.sni_reg_id:
+                return
             self.registered = True
             log("Tray", "Successfully registered with StatusNotifierWatcher.")
         except Exception as ex:

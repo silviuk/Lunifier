@@ -87,6 +87,7 @@ jobs:
           name: iOS-themes
           path: src/apple/*.png
   windows:
+    if: "!contains(github.event.head_commit.message, '[linux only]')"
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4

@@ -264,6 +264,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.closed = True
         if getattr(self,"broadcast",None):
             self.broadcast.stop()
+        self.tray.close()
         self.shutdown_advanced()
         self.disconnect_peer()
         if self.shortcuts:
