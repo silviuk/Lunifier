@@ -8,6 +8,13 @@ app = Adw.Application(application_id="io.github.silviuk.Lunifier.Test")
 app.register(None)
 w = Desk(app)
 w.present()
+from lunifier.nearby import XML
+from gi.repository import Gio
+assert Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0].name == "org.bluez.LEAdvertisement1"
+stack = w.get_content().get_content()
+for name in ("edges", "link", "settings", "desk"):
+    stack.set_visible_child_name(name)
+    assert stack.get_visible_child_name() == name
 assert not w.enabled.get_active()
 for theme in [1,2,0]:
     w.theme.set_selected(theme)

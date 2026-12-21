@@ -35,9 +35,16 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.closed = False
         self.connect("close-request", self.close_desk)
         toolbar = Adw.ToolbarView()
-        toolbar.add_top_bar(Adw.HeaderBar())
-        page = Adw.PreferencesPage()
-        toolbar.set_content(page)
+        stack = Adw.ViewStack()
+        toolbar.add_top_bar(Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=stack)))
+        toolbar.set_content(stack)
+
+        def tab(key, title, icon):
+            content = Adw.PreferencesPage()
+            stack.add_titled_with_icon(content, key, title, icon)
+            return content
+
+        page = tab("desk", "Desk", "computer-symbolic")
         self.set_content(toolbar)
         group = Adw.PreferencesGroup(title="Your desk",
             description="Pair each computer to its own channel. Use the physical button to return.")
@@ -77,7 +84,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         scan.connect("clicked", lambda *_: self.run(self.backend().discover))
         hardware.set_header_suffix(scan)
         edges = Adw.PreferencesGroup(title="Screen edges")
-        page.add(edges)
+        tab("edges", "Edges", "video-display-symbolic").add(edges)
         channels = ["Channel 1", "Channel 2", "Channel 3"]
         self.home = combo(edges, "This computer", channels)
         self.setup_layout(edges,combo,cfg)
@@ -96,9 +103,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.tray = LunifierTray(self.present, self.close)
         handoff = Adw.PreferencesGroup(title="Bluetooth handoff",
             description="Pair in Bluetooth settings first. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
-        page.add(handoff)
         self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
-        handoff.set_visible(not self.no_sync)
+        if not self.no_sync:
+            tab("link", "Bluetooth", "bluetooth-symbolic").add(handoff)
         self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
         self.address.set_text(str(cfg.get("peer", "")))
         local = Adw.ActionRow(title="Show this computer’s Bluetooth address", activatable=True)
@@ -109,6 +116,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
             threading.Thread(target=lookup, daemon=True).start()
         local.connect("activated", show_address)
         handoff.add(local)
+        if not self.no_sync:
+            from .nearby import add_discovery
+            add_discovery(self, handoff)
         handoff.add(self.address)
         self.remote = combo(handoff, "Other computer", channels)
         if "Other computer" not in cfg:
@@ -124,6 +134,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.address.connect("changed", self.update)
         self.copy.connect("notify::active", lambda row, *_: setattr(self, "share", row.get_active()))
         appearance = Adw.PreferencesGroup(title="Appearance")
+        page = tab("settings", "Settings", "preferences-system-symbolic")
         page.add(appearance)
         self.theme = combo(appearance, "Theme", ["System", "Light", "Dark"])
         self.keys = Adw.SwitchRow(title="Global shortcuts · Ctrl + Alt + 1, 2, 3")
@@ -249,6 +260,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
 
     def close_desk(self, *_):
         self.closed = True
+        if getattr(self,"broadcast",None):
+            self.broadcast.stop()
         self.shutdown_advanced()
         self.disconnect_peer()
         if self.shortcuts:

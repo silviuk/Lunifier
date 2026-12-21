@@ -43,7 +43,8 @@ public partial class App : Application
 sealed partial class PanelView
 {
     public ScrollViewer Root { get; } = new();
-    readonly StackPanel body = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
+    StackPanel body = null!;
+    readonly StackPanel sections = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
     readonly TextBlock status = Label("Choose a connection and find your devices.");
     readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
     readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1","Monitor input · primary display (DDC/CI)","Bluetooth only","USB receivers only"]);
@@ -63,6 +64,10 @@ sealed partial class PanelView
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         if(!DisplayInput.Supports("vcp(60(0f 11 12))",2) || DisplayInput.Supports("vcp(60(0f 11))",3) || DisplayInput.Supports("160(11)",2)) throw new Exception();
+        var sample=Convert.FromHexString("4C554E4901051023456789AB00000000");
+        if(ParseBeacon(sample)?.mac!="10:23:45:67:89:AB")throw new Exception("Discovery");
+        sample[5]=31;
+        if(ParseBeacon(sample)!=null)throw new Exception("Invalid beacon");
         var imported=new AppConfig { MyChannel=2,HoldDelayMs=225,KnockEnabled=true,BorderActiveZonePct=80 };
         imported.SetMonitorConfig("0",true,new() {["right"]=3});
         imported.SetMonitorConfig("1",false,new() {["left"]=1});
@@ -108,6 +113,12 @@ sealed partial class PanelView
     static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     void Heading(string text, int size) {
+        if(size==21 && text!="Devices"){
+            body=new StackPanel{Spacing=12};
+            sections.Children.Add(new Expander{ Header=text,Content=body,
+                HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch });
+            return;
+        }
         var label=Label(text);
         label.FontSize=size;
         label.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
@@ -115,7 +126,8 @@ sealed partial class PanelView
     }
     public PanelView()
     {
-        Root.Content=body;
+        Root.Content=sections;
+        body=sections;
         Heading("Your desk",32);
         body.Children.Add(Label("Pair each computer to its own channel. Switching can move your keyboard and mouse away from this screen."));
         var grid=new Grid {ColumnSpacing=12};
@@ -158,9 +170,11 @@ sealed partial class PanelView
         body.Children.Add(repeat);
         body.Children.Add(Label("Choose an edge on each display. With rearming off, this works once."));
         if(!NoSync)AddLink();
-        Heading("Appearance",21);
+        Heading("Appearance and shortcuts",21);
+        var shortcutsPanel=body;
         body.Children.Add(theme);
         Diagnostics();
+        body=shortcutsPanel;
         try {
             if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);

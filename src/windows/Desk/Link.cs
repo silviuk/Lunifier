@@ -26,7 +26,10 @@ sealed partial class PanelView {
     string? ReadText(BluetoothPeer source) => share && source==peer ? SafeText(ClipboardHelper.GetText()) : null;
 
     public void Attach(Window window) {
-        desktop=new Desktop(window,async channel=>await Switch(channel,true));
+        desktop=new Desktop(window,async channel=>{
+            if(channel==0){if(enabled.IsEnabled && !busy)enabled.IsOn=!enabled.IsOn;}
+            else await Switch(channel,true);
+        },()=>enabled.IsOn);
         var hotkeys=new ToggleSwitch { Header="Global shortcuts · Ctrl + Alt + 1, 2, 3" };
         hotkeys.Toggled+=(_,_)=>{
             if(!desktop.Shortcuts(hotkeys.IsOn)) {
@@ -44,6 +47,7 @@ sealed partial class PanelView {
         Heading("Bluetooth handoff",21);
         body.Children.Add(Label("Pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
         remote.SelectedIndex=1;
+        AddDiscovery();
         body.Children.Add(address);
         body.Children.Add(remote);
         body.Children.Add(port);
@@ -77,6 +81,7 @@ sealed partial class PanelView {
     }
     public void Close() {
         closed=true;
+        StopBroadcast();StopScan();
         AppLogger.LogReceived-=Log;
         Stop();
         Disconnect();
@@ -89,6 +94,8 @@ sealed partial class PanelView {
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
         address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
         port.IsEnabled=!active;
+        find.IsEnabled=!active && watcher==null;
+        results.IsHitTestVisible=!active;
         copy.IsEnabled=active;
         if(!active) {
             Disconnect();

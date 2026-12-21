@@ -30,6 +30,12 @@ sealed class Desktop : IDisposable
     [DllImport("user32")] static extern bool DestroyIcon(nint icon);
     [DllImport("shell32",CharSet=CharSet.Unicode)] static extern nint ExtractIconW(nint h,string file,uint i);
     [DllImport("shell32",CharSet=CharSet.Unicode)] static extern bool Shell_NotifyIconW(uint action,ref IconData icon);
+    [DllImport("user32")] static extern nint CreatePopupMenu();
+    [DllImport("user32")] static extern bool DestroyMenu(nint menu);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern bool AppendMenuW(nint menu,uint flags,nuint id,string text);
+    [DllImport("user32")] static extern bool GetCursorPos(out System.Drawing.Point point);
+    [DllImport("user32")] static extern int TrackPopupMenu(nint menu,uint flags,int x,int y,int reserved,nint owner,nint rect);
+    readonly Func<bool> running;
     readonly Window window;
     readonly Action<int> select;
     readonly Proc proc;
@@ -37,7 +43,8 @@ sealed class Desktop : IDisposable
     IconData icon;
     public bool Available {get;}
     readonly List<int> keys=new();
-    public Desktop(Window window,Action<int> select) {
+    public Desktop(Window window,Action<int> select,Func<bool> running) {
+        this.running=running;
         this.window=window; this.select=select;
         hwnd=WinRT.Interop.WindowNative.GetWindowHandle(window);
         proc=Message;
@@ -60,6 +67,22 @@ sealed class Desktop : IDisposable
     nint Message(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
         if((m==0x8080 && l is 0x202 or 0x205) || (m==0x312 && keys.Contains((int)w))) {
             window.DispatcherQueue.TryEnqueue(()=>{
+                if(m==0x8080 && l==0x205 && GetCursorPos(out var point)) {
+                    var menu=CreatePopupMenu();
+                    if(menu!=0) {
+                        int command;
+                        try {
+                            AppendMenuW(menu,0,1,"Show Lunifier");
+                            AppendMenuW(menu,0,2,running()?"Stop edge switching":"Start edge switching");
+                            AppendMenuW(menu,0,3,"Exit");
+                            SetForegroundWindow(hwnd);
+                            command=TrackPopupMenu(menu,0x102,point.X,point.Y,0,hwnd,0);
+                        } finally {DestroyMenu(menu);}
+                        if(command==0)return;
+                        if(command==3){window.Close();return;}
+                        if(command==2){select(0);if(running())return;}
+                    }
+                }
                 window.AppWindow.Show();
                 if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)p.Restore();
                 window.Activate();
