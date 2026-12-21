@@ -105,6 +105,10 @@ class ScreenEdgeDetector:
         self._last_xdotool_time: float = 0.0
         self._last_xdotool_pos: Tuple[int, int] = (0, 0)
 
+    @property
+    def last_movement(self):
+        return self._last_mouse_move_time
+
     def is_cursor_moving(self, window_seconds: float = 0.6) -> bool:
         """Returns True if the cursor moved significantly within the last window_seconds."""
         return (time.time() - self._last_mouse_move_time) < window_seconds

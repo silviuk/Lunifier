@@ -7,18 +7,26 @@ echo "Project location: $PROJECT_DIR"
 
 # 1. Install udev rule for raw HID++ Logitech device access without root
 echo "[1/5] Configuring udev rules for Logitech devices..."
-UDEV_RULE_FILE="/etc/udev/rules.d/99-logitech-hidpp.rules"
-if [ ! -f "$UDEV_RULE_FILE" ]; then
-    if command -v sudo &> /dev/null; then
-        echo 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", MODE="0666"' | sudo tee "$UDEV_RULE_FILE" > /dev/null
-        sudo udevadm control --reload-rules || true
-        sudo udevadm trigger || true
-        echo "  Installed $UDEV_RULE_FILE successfully."
-    else
-        echo "  [NOTE] Sudo not available. Run manually: echo 'SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"046d\", MODE=\"0666\"' > /etc/udev/rules.d/99-logitech-hidpp.rules"
+APP_DIR="$PROJECT_DIR/src/linux/lunifier-adwaita"
+RULE="$PROJECT_DIR/packaging/linux/70-lunifier-hidpp.rules"
+if [ -f "$PROJECT_DIR/run_lunifier.py" ]; then
+    APP_DIR="$PROJECT_DIR"
+    RULE="$PROJECT_DIR/70-lunifier-hidpp.rules"
+fi
+legacy=/etc/udev/rules.d/99-logitech-hidpp.rules
+if command -v sudo >/dev/null; then
+    sudo install -m 644 "$RULE" /etc/udev/rules.d/70-lunifier-hidpp.rules
+    if [ -f "$legacy" ]; then
+        if [ "$(cat "$legacy")" = 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", MODE="0666"' ]; then
+            sudo rm -- "$legacy"
+        else
+            echo "Review custom rule $legacy for broad permissions."
+        fi
     fi
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=hidraw --action=add
 else
-    echo "  $UDEV_RULE_FILE already exists."
+    echo "Install $RULE into /etc/udev/rules.d/ as administrator."
 fi
 
 # 2. Check recommendations
@@ -57,21 +65,21 @@ mkdir -p "$APPS_DIR"
 for sz in 16 24 32 48 64 128 256 512; do
     mkdir -p "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps"
     mkdir -p "$HOME/.local/share/icons/hicolor/${sz}x${sz}/status"
-    if [ -f "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icons/${sz}x${sz}.png" ]; then
-        cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/lunifier.png"
-        cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/lunifier-panel.png"
-        cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/status/lunifier.png"
-        cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/status/lunifier-panel.png"
+    if [ -f "$APP_DIR/resources/icons/${sz}x${sz}.png" ]; then
+        cp "$APP_DIR/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/lunifier.png"
+        cp "$APP_DIR/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/apps/lunifier-panel.png"
+        cp "$APP_DIR/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/status/lunifier.png"
+        cp "$APP_DIR/resources/icons/${sz}x${sz}.png" "$HOME/.local/share/icons/hicolor/${sz}x${sz}/status/lunifier-panel.png"
     fi
 done
 
 mkdir -p "$HOME/.local/share/icons/hicolor/scalable/apps"
 mkdir -p "$HOME/.local/share/icons/hicolor/scalable/status"
-if [ -f "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icon.svg" ]; then
-    cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lunifier.svg"
-    cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lunifier-panel.svg"
-    cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/status/lunifier.svg"
-    cp "$PROJECT_DIR/src/linux/lunifier-adwaita/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/status/lunifier-panel.svg"
+if [ -f "$APP_DIR/resources/icon.svg" ]; then
+    cp "$APP_DIR/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lunifier.svg"
+    cp "$APP_DIR/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/apps/lunifier-panel.svg"
+    cp "$APP_DIR/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/status/lunifier.svg"
+    cp "$APP_DIR/resources/icon.svg" "$HOME/.local/share/icons/hicolor/scalable/status/lunifier-panel.svg"
 fi
 
 rm -f "$APPS_DIR/lunifier-nobtsync.desktop"
@@ -80,7 +88,7 @@ cat << EOF > "$APPS_DIR/lunifier.desktop"
 [Desktop Entry]
 Name=Lunifier
 Comment=Seamless Logitech Easy-Switch Flow across Systems
-Exec=python3 $PROJECT_DIR/src/linux/lunifier-adwaita/run_lunifier.py --gui
+Exec=python3 $APP_DIR/run_lunifier.py --gui
 Icon=lunifier
 Terminal=false
 Type=Application
@@ -88,7 +96,7 @@ Categories=Utility;HardwareSettings;
 Keywords=Logitech;Easy-Switch;Flow;Unifying;Bolt;Bluetooth;Mouse;Keyboard;
 StartupNotify=true
 StartupWMClass=lunifier
-Path=$PROJECT_DIR/src/linux/lunifier-adwaita
+Path=$APP_DIR
 EOF
 
 # Install AppStream metainfo
@@ -114,8 +122,8 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 $PROJECT_DIR/src/linux/lunifier-adwaita/run_lunifier.py --daemon
-WorkingDirectory=$PROJECT_DIR/src/linux/lunifier-adwaita
+ExecStart=/usr/bin/python3 $APP_DIR/run_lunifier.py --daemon
+WorkingDirectory=$APP_DIR
 Restart=always
 RestartSec=3
 

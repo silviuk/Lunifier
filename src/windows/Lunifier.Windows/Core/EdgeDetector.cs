@@ -54,6 +54,8 @@ namespace Lunifier.Windows.Core
         private double _lastMouseMoveTime;
         private (int X, int Y)? _lastPosForActivity;
 
+        public double LastMovement => Volatile.Read(ref _lastMouseMoveTime);
+
         public bool IsCursorMoving(double windowSeconds = 0.6)
         {
             return (NowSeconds - _lastMouseMoveTime) < windowSeconds;

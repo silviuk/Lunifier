@@ -14,7 +14,7 @@ import subprocess
 import threading
 from enum import Enum
 from typing import List, Dict, Tuple, Optional, Set
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
 from lunifier.logger import log
 
@@ -55,6 +55,34 @@ PIDS_LIGHTSPEED = {0xC539, 0xC53A, 0xC541, 0xC542, 0xC53F, 0xC545}
 ALL_RECEIVER_PIDS = PIDS_UNIFYING | PIDS_BOLT | PIDS_LIGHTSPEED
 
 DEFAULT_FEATURE_INDICES = [0x09, 0x0A, 0x08, 0x0B]
+
+
+class SwitchResult(Enum):
+    SENT = "sent (unconfirmed)"
+    OFFLINE = "offline"
+    DENIED = "permission denied"
+    UNSUPPORTED = "unsupported"
+    FAILED = "failed"
+    TIMEOUT = "timeout"
+
+
+def receiver_key(path):
+    """Match sibling HID interfaces by USB parent, never just vendor/product."""
+    node = os.path.basename(os.fsdecode(path))
+    parent = os.path.realpath(f"/sys/class/hidraw/{node}/device")
+    while parent != os.path.dirname(parent):
+        if os.path.isfile(os.path.join(parent, "idVendor")):
+            return parent
+        parent = os.path.dirname(parent)
+    # No sysfs evidence: keep interfaces separate instead of guessing.
+    return os.fsdecode(path)
+
+
+def same_slot(a, b):
+    if not (a.is_receiver and b.is_receiver):
+        return True
+    return (a.device_index == b.device_index and
+            receiver_key(a.path) == receiver_key(b.path))
 
 
 class TransportType(Enum):
@@ -113,7 +141,8 @@ class HIDPPMaster:
         self.devices: List[LogitechDevice] = []
         self._cached_devices: List[LogitechDevice] = []
         self._last_scan_time: float = 0.0
-        self._receiver_slots_cache: Dict[Tuple[int, int], LogitechDevice] = {}
+        self._receiver_slots_cache: Dict[Tuple[str, int], LogitechDevice] = {}
+        self._keywords = ()
         self._scan_lock = threading.Lock()
         self._solaar_lock = threading.Lock()
         self._solaar_path = shutil.which("solaar") if sys.platform.startswith("linux") else None
@@ -172,7 +201,7 @@ class HIDPPMaster:
                 self.connection_support = connection_support
 
             now = time.time()
-            if self._cached_devices and not force_rescan and (now - self._last_scan_time < self.CACHE_TTL_SECONDS):
+            if self._cached_devices and self._keywords == tuple(target_keywords or ()) and not force_rescan and (now - self._last_scan_time < self.CACHE_TTL_SECONDS):
                 return self._cached_devices
 
             found_devices: List[LogitechDevice] = []
@@ -182,30 +211,14 @@ class HIDPPMaster:
             # Fast kernel level discovery (reads kernel device uevent directly)
             if sys.platform.startswith("linux"):
                 sysfs_devs, rx_paths = self._scan_linux_sysfs(target_keywords)
-                for s_dev in sysfs_devs:
-                    norm = self._normalize_name(s_dev.name)
-                    if norm not in seen_names:
-                        found_devices.append(s_dev)
-                        seen_names.add(norm)
-                    else:
-                        for existing in found_devices:
-                            if self._normalize_name(existing.name) == norm:
-                                for p in s_dev.all_paths:
-                                    if p not in existing.all_paths:
-                                        existing.all_paths.append(p)
+                found_devices.extend(sysfs_devs)
+                seen_names.update(self._normalize_name(d.name) for d in sysfs_devs)
+                # A Solaar config lists aliases, not current receiver/slot bindings.
+                # Only use live discovery to decide which slot to address.
 
-                # If Unifying/Bolt receiver dongles exist on Linux, read Solaar configs for paired devices
-                if rx_paths:
-                    solaar_cfg_devs = self._scan_solaar_config(rx_paths[0], target_keywords)
-                    for sc_dev in solaar_cfg_devs:
-                        norm = self._normalize_name(sc_dev.name)
-                        if norm not in seen_names:
-                            found_devices.append(sc_dev)
-                            seen_names.add(norm)
-
-            # --- Layer 2: Solaar CLI on Linux (only if no paired devices were discovered from sysfs/config) ---
+            # Fallback to live Solaar discovery only with an unambiguous receiver.
             # Solaar CLI 'solaar show' can hang when USB locks or daemon is busy; only invoke if needed
-            if sys.platform.startswith("linux") and self._solaar_path:
+            if sys.platform.startswith("linux") and self._solaar_path and len({receiver_key(p) for p in rx_paths}) <= 1:
                 should_run_solaar_show = (len(found_devices) == 0) or (force_rescan and len(found_devices) < 2)
                 if should_run_solaar_show:
                     solaar_devs = self._scan_solaar_devices(target_keywords)
@@ -217,6 +230,8 @@ class HIDPPMaster:
                         else:
                             for existing in found_devices:
                                 if self._normalize_name(existing.name) == norm or self._is_same_device_name(existing.name, s_dev.name):
+                                    if existing.is_receiver and not same_slot(existing, s_dev):
+                                        continue
                                     if s_dev.solaar_name:
                                         existing.solaar_name = s_dev.solaar_name
                                     existing.transport = s_dev.transport
@@ -245,8 +260,8 @@ class HIDPPMaster:
                     log("HID++", f"Warning: hid.enumerate error: {e}")
 
                 # Group receivers Col01 (short) and Col02 (long)
-                receivers_col01: Dict[int, bytes] = {}
-                receivers_col02: Dict[int, bytes] = {}
+                receivers_col01 = {}
+                receivers_col02 = {}
 
                 for dev_info in raw_devices:
                     pid = dev_info.get('product_id', 0)
@@ -261,23 +276,23 @@ class HIDPPMaster:
                     if is_receiver_pid:
                         if is_hidpp_page:
                             if u == 0x0001 or "col01" in path_str:
-                                receivers_col01[pid] = path
+                                receivers_col01[pid, receiver_key(path)] = path
                             elif u == 0x0002 or ("col02" in path_str and "col03" not in path_str):
-                                receivers_col02[pid] = path
+                                receivers_col02[pid, receiver_key(path)] = path
                         continue
 
                 if sys.platform.startswith("linux"):
                     receiver_pids = {d.get("product_id") for d in raw_devices
                                      if d.get("product_id") in ALL_RECEIVER_PIDS}
-                    for pid in sorted(receiver_pids - receivers_col02.keys()):
+                    for pid in sorted(receiver_pids - {key[0] for key in receivers_col02}):
                         log("HID++", f"Receiver {pid:#06x} found but no compatible HID++ long-report interface; check hidraw backend and permissions")
                     if any(d.get("path") and not os.fsdecode(d["path"]).startswith("/dev/hidraw")
                            for d in raw_devices):
                         log("HID++", "HIDAPI returned non-hidraw paths; Linux hidraw backend is recommended")
 
                 # Query paired devices on receivers
-                for pid, long_path in receivers_col02.items():
-                    short_path = receivers_col01.get(pid)
+                for (pid, parent), long_path in receivers_col02.items():
+                    short_path = receivers_col01.get((pid, parent))
                     transport = self.identify_transport(pid, USAGE_PAGE_RECEIVER, long_path)
                     paired = self._query_receiver_paired_devices(long_path, short_path, pid, transport, force_rescan=force_rescan)
                     for p_dev in paired:
@@ -286,11 +301,11 @@ class HIDPPMaster:
                         # Check if device already added
                         existing_idx = None
                         for i, existing in enumerate(found_devices):
-                            if self._is_same_device_name(existing.name, p_dev.name):
+                            if existing.is_receiver and same_slot(existing, p_dev):
                                 existing_idx = i
                                 break
                         if existing_idx is not None:
-                            if getattr(p_dev, 'is_active', False) and not getattr(found_devices[existing_idx], 'is_active', False):
+                            if getattr(p_dev, 'is_active', False):
                                 found_devices[existing_idx] = p_dev
                             for p in p_dev.all_paths:
                                 if p not in found_devices[existing_idx].all_paths:
@@ -340,13 +355,12 @@ class HIDPPMaster:
                         # Check if this device is already in found_devices (e.g. from receiver)
                         existing_idx = None
                         for i, existing in enumerate(found_devices):
-                            if self._is_same_device_name(existing.name, clean_name):
+                            if not existing.is_receiver and self._is_same_device_name(existing.name, clean_name):
                                 existing_idx = i
                                 break
 
                         if existing_idx is not None:
-                            # Device is already present. Since best_endpoint is verified active on Bluetooth,
-                            # replace the receiver entry with the active Bluetooth device so it doesn't show up twice!
+                            # Merge only Bluetooth endpoints.
                             existing = found_devices[existing_idx]
                             for p in existing.all_paths:
                                 if p not in best_endpoint.all_paths:
@@ -360,7 +374,7 @@ class HIDPPMaster:
             for dev in found_devices:
                 dup_idx = None
                 for i, existing in enumerate(deduped_devices):
-                    if self._is_same_device_name(existing.name, dev.name):
+                    if same_slot(existing, dev) and self._is_same_device_name(existing.name, dev.name):
                         dup_idx = i
                         break
                 if dup_idx is None:
@@ -369,6 +383,10 @@ class HIDPPMaster:
                     existing = deduped_devices[dup_idx]
                     dev_active = getattr(dev, 'is_active', False)
                     existing_active = getattr(existing, 'is_active', False)
+                    if dev.transport != existing.transport:
+                        if dev_active and not existing_active:
+                            deduped_devices[dup_idx] = dev
+                        continue
                     if dev_active and not existing_active:
                         for p in existing.all_paths:
                             if p not in dev.all_paths:
@@ -378,18 +396,13 @@ class HIDPPMaster:
                         for p in dev.all_paths:
                             if p not in existing.all_paths:
                                 existing.all_paths.append(p)
-                    elif dev.transport == TransportType.BLUETOOTH and existing.transport != TransportType.BLUETOOTH:
-                        # Only prefer Bluetooth if it's active or existing is also inactive
-                        for p in existing.all_paths:
-                            if p not in dev.all_paths:
-                                dev.all_paths.append(p)
-                        deduped_devices[dup_idx] = dev
 
             if self.connection_support != "both":
                 deduped_devices = [d for d in deduped_devices if self.is_transport_supported(d.transport, self.connection_support)]
 
             found_devices = deduped_devices
             self.devices = found_devices
+            self._keywords = tuple(target_keywords or ())
             self._cached_devices = found_devices
             self._last_scan_time = time.time()
             return found_devices
@@ -490,7 +503,7 @@ class HIDPPMaster:
         if not os.path.isdir("/sys/class/hidraw"):
             return results, receiver_paths
 
-        devices_grouped: Dict[Tuple[str, int, TransportType, int], List[bytes]] = {}
+        devices_grouped: Dict[Tuple[str, int, TransportType, int, str], List[bytes]] = {}
 
         try:
             for hidraw_dir in sorted(glob.glob("/sys/class/hidraw/hidraw*")):
@@ -567,12 +580,12 @@ class HIDPPMaster:
                         if last_part.isdigit() and 1 <= int(last_part) <= 6:
                             dev_idx = int(last_part)
 
-                group_key = (clean_name, pid, transport, dev_idx)
+                group_key = (clean_name, pid, transport, dev_idx, receiver_key(dev_path) if not is_bt else "")
                 if group_key not in devices_grouped:
                     devices_grouped[group_key] = []
                 devices_grouped[group_key].append(dev_path)
 
-            for (dev_name, pid, transport, dev_idx), paths in devices_grouped.items():
+            for (dev_name, pid, transport, dev_idx, parent), paths in devices_grouped.items():
                 if self._matches_keywords(dev_name, target_keywords) and paths:
                     primary_path = paths[-1]
                     s_name = self._derive_solaar_name(dev_name)
@@ -610,7 +623,7 @@ class HIDPPMaster:
                     # For receiver devices, the receiver node (receiver_paths) MUST be prioritized first
                     # because HID++ radio packets must be submitted to the receiver dongle transceiver
                     if transport != TransportType.BLUETOOTH:
-                        combined_paths = list(receiver_paths) + [p for p in paths if p not in receiver_paths]
+                        combined_paths = [p for p in receiver_paths if receiver_key(p) == parent] + paths
                         primary_path = combined_paths[0] if combined_paths else primary_path
                     else:
                         combined_paths = [primary_path] + [p for p in paths if p != primary_path]
@@ -644,51 +657,6 @@ class HIDPPMaster:
             log("HID++", f"Error scanning Linux sysfs: {e}")
 
         return results, receiver_paths
-
-    def _scan_solaar_config(self, rx_path: bytes, target_keywords: Optional[List[str]]) -> List[LogitechDevice]:
-        """
-        Instantly reads paired device names from ~/.config/solaar/config.yaml or rules.yaml.
-        Zero latency (0.2ms), zero subprocess timeouts.
-        """
-        results: List[LogitechDevice] = []
-        candidate_paths = [
-            os.path.expanduser("~/.config/solaar/config.yaml"),
-            os.path.expanduser("~/.config/solaar/rules.yaml"),
-            os.path.expanduser("~/.config/solaar/config.json")
-        ]
-
-        found_names: List[str] = []
-        for p in candidate_paths:
-            if os.path.isfile(p):
-                try:
-                    with open(p, "r", encoding="utf-8", errors="ignore") as f:
-                        content = f.read()
-                        # Extract _name: <model>
-                        names = re.findall(r'_name:\s*[\'"]?([^\n\'"]+)', content)
-                        # Extract solaar config "<model>"
-                        names += re.findall(r'config,\s*[\'"]([^\'"]+)[\'"]', content)
-                        for n in names:
-                            clean = n.strip()
-                            if clean and clean not in found_names and not clean.startswith("/"):
-                                found_names.append(clean)
-                except Exception:
-                    pass
-
-        slot_idx = 1
-        for name in found_names:
-            if self._matches_keywords(name, target_keywords) and self._is_known_easy_switch(name):
-                ldev = LogitechDevice(
-                    name=name,
-                    path=rx_path,
-                    transport=TransportType.UNIFYING,
-                    device_index=slot_idx,
-                    solaar_name=name
-                )
-                ldev.change_host_feature_index = 0x09
-                results.append(ldev)
-                slot_idx += 1
-
-        return results
 
     def _scan_solaar_devices(self, target_keywords: Optional[List[str]]) -> List[LogitechDevice]:
         """
@@ -847,8 +815,8 @@ class HIDPPMaster:
                 h = None
                 time.sleep(0.05)
         if not h:
-            # If receiver handle temporarily busy, fall back to known cached receiver devices
-            return [dev for (r_pid, _), dev in self._receiver_slots_cache.items() if r_pid == pid]
+            log("HID++", f"Cannot open {long_path!r}. Check session access and receiver permissions.")
+            return []
 
         try:
             # 1. Broadcast quick wake-up ping to all 6 slots in parallel (takes ~1ms total)
@@ -956,12 +924,14 @@ class HIDPPMaster:
                 ldev.is_active = True
                 results.append(ldev)
                 active_slots_found.add(idx)
-                self._receiver_slots_cache[(pid, idx)] = ldev
+                self._receiver_slots_cache[(receiver_key(long_path), idx)] = ldev
 
             # Retain any previously known slot on this receiver if temporarily asleep
-            for (r_pid, slot_idx), cached_dev in self._receiver_slots_cache.items():
-                if r_pid == pid and slot_idx not in active_slots_found:
+            for (rx_key, slot_idx), cached_dev in self._receiver_slots_cache.items():
+                if rx_key == receiver_key(long_path) and slot_idx not in active_slots_found:
                     cached_dev.path = long_path
+                    cached_dev.all_paths = [long_path]
+                    cached_dev.short_path = short_path
                     cached_dev.is_active = False
                     if not force_rescan:
                         results.append(cached_dev)
@@ -976,7 +946,7 @@ class HIDPPMaster:
 
 
     def _switch_via_solaar(self, dev: LogitechDevice, target_channel: int, channel_index: int) -> bool:
-        if not sys.platform.startswith("linux") or not self._solaar_path:
+        if getattr(dev, "ambiguous_alias", False) or not sys.platform.startswith("linux") or not self._solaar_path:
             return False
 
         with self._solaar_lock:
@@ -994,7 +964,7 @@ class HIDPPMaster:
             if confirmed:
                 c_name, _ = confirmed
                 # In Solaar CLI, channel index is typically the 1-indexed target channel ("1", "2", "3")
-                quick_args = [str(target_channel), str(channel_index), f"Host {target_channel}"]
+                quick_args = [str(target_channel), f"Host {target_channel}"]
                 for h_arg in quick_args:
                     cmd = [self._solaar_path, "config", c_name, "change-host", h_arg]
                     try:
@@ -1010,9 +980,8 @@ class HIDPPMaster:
                         else:
                             err_out = (res.stderr or res.stdout or "").strip()
                             if "no online device found" in err_out.lower():
-                                log("HID++", f"Solaar reports '{c_name}' is offline / already switched: {err_out}")
-                                # Device has already physically switched away to target host
-                                return True
+                                dev.failure = SwitchResult.OFFLINE
+                                return False
                     except Exception as ex:
                         log("HID++", f"Solaar cached execution exception for '{dev.name}' ({c_name}): {ex}")
 
@@ -1033,20 +1002,7 @@ class HIDPPMaster:
                 raw_candidates.append(derived)
             raw_candidates.append(dev.name)
 
-            # Solaar slot index
-            if dev.is_receiver and 1 <= dev.device_index <= 6:
-                raw_candidates.append(str(dev.device_index))
-            if getattr(dev, 'kind', None) in ('keyboard', 'mouse'):
-                raw_candidates.append(dev.kind)
-            elif "mouse" in dev.name.lower() or "master" in dev.name.lower():
-                raw_candidates.append("mouse")
-            elif "keyboard" in dev.name.lower() or "keys" in dev.name.lower():
-                raw_candidates.append("keyboard")
-
-            if dev.is_receiver:
-                for slot in ["1", "2", "3"]:
-                    raw_candidates.append(slot)
-
+            # A bare slot or generic kind could select a different device.
             seen = set()
             candidate_solaar_names = [n for n in raw_candidates if n and not (n in seen or seen.add(n))]
             # Limit to top 2 candidate arguments: '1'/'2'/'3' first, then 'Host 1'/'Host 2'/'Host 3'
@@ -1070,9 +1026,8 @@ class HIDPPMaster:
                         else:
                             err_out = (res.stderr or res.stdout or "").strip()
                             if "no online device found" in err_out.lower():
-                                log("HID++", f"Solaar: device '{s_name}' is offline / already switched: {err_out}")
-                                # Target device is already switched to the other PC!
-                                return True
+                                dev.failure = SwitchResult.OFFLINE
+                                return False
                             log("HID++", f"Solaar command failed: {' '.join(cmd)} (exit {res.returncode}): {err_out}")
                     except Exception as ex:
                         log("HID++", f"Solaar execution exception for '{dev.name}' ({s_name}): {ex}")
@@ -1112,7 +1067,7 @@ class HIDPPMaster:
                         for d_idx in dev_indices_to_try:
                             pkt = bytes([0x11, d_idx, feat_idx, 0x10, channel_index] + [0x00] * 15)
                             try:
-                                if os.write(fd, pkt) > 0:
+                                if os.write(fd, pkt) == len(pkt):
                                     written_any = True
                                     # For Bluetooth, send a follow-up packet 15ms later in case the first was used to wake connection interval
                                     if dev.transport == TransportType.BLUETOOTH:
@@ -1122,6 +1077,8 @@ class HIDPPMaster:
                                 pass
                     finally:
                         os.close(fd)
+                except PermissionError:
+                    dev.failure = SwitchResult.DENIED
                 except Exception as ex:
                     log("HID++", f"Error opening/writing hidraw node {dev_node} for '{dev.name}': {ex}")
             if written_any:
@@ -1189,12 +1146,14 @@ class HIDPPMaster:
                             pkt = bytes([0x11, d_idx, feat_idx, 0x10, channel_index] + [0x00] * 15)
                             try:
                                 written = os.write(fd, pkt)
-                                if written > 0:
+                                if written == len(pkt):
                                     direct_ok = True
                             except Exception:
                                 pass
                 finally:
                     os.close(fd)
+            except PermissionError:
+                dev.failure = SwitchResult.DENIED
             except Exception:
                 pass
 
@@ -1211,8 +1170,13 @@ class HIDPPMaster:
           - 'solaar': Prioritizes Solaar CLI for ALL devices (both Bluetooth and receivers).
           - 'direct': Direct /dev/hidraw and hidapi kernel writes for all devices.
         """
+        dev.failure = SwitchResult.FAILED
+        if target_channel not in (1, 2, 3):
+            dev.failure = SwitchResult.UNSUPPORTED
+            return False
         conn_mode = (connection_support or self.connection_support or "both").lower()
         if not self.is_transport_supported(dev.transport, conn_mode):
+            dev.failure = SwitchResult.UNSUPPORTED
             log("HID++", f"Skipping switch for '{dev.name}' ({dev.transport.value}): connection type not enabled by setting '{conn_mode}'")
             return False
 
@@ -1264,6 +1228,8 @@ class HIDPPMaster:
                 # User explicitly requested Solaar backend for switching
                 if self._solaar_path and self._switch_via_solaar(dev, target_channel, channel_index):
                     return True
+                if dev.failure == SwitchResult.OFFLINE:
+                    return False
                 # Fallback to direct hidraw if Solaar fails
                 if self._switch_via_linux_hidraw(dev, target_channel, channel_index, dev_indices_to_try, feature_indices, target_paths):
                     return True
@@ -1292,6 +1258,9 @@ class HIDPPMaster:
                     if self._solaar_path and self._switch_via_solaar(dev, target_channel, channel_index):
                         return True
 
+        if dev.failure == SwitchResult.OFFLINE:
+            return False
+
         # --- METHOD 2: Direct hidapi write (Windows & Linux fallback) ---
         if hid:
             hidapi_ok = False
@@ -1313,11 +1282,13 @@ class HIDPPMaster:
 
                             try:
                                 written = h.write(cmd_packet)
-                                if written > 0:
+                                if written == len(cmd_packet):
                                     hidapi_ok = True
                             except Exception:
                                 pass
                     h.close()
+                except PermissionError:
+                    dev.failure = SwitchResult.DENIED
                 except Exception as ex:
                     log("HID++", f"hidapi write exception on path {p}: {ex}")
                 if hidapi_ok:
@@ -1332,7 +1303,8 @@ class HIDPPMaster:
                 h_short.open_path(dev.short_path)
                 for feat_idx in feature_indices:
                     cmd_short = [0x10, dev.device_index, feat_idx, 0x1E, channel_index, 0x00, 0x00]
-                    h_short.write(cmd_short)
+                    if h_short.write(cmd_short) != len(cmd_short):
+                        raise OSError("Incomplete short report")
                 h_short.close()
                 log("HID++", f"Col01 short write to '{dev.name}' -> Channel {target_channel}")
                 return True
@@ -1348,7 +1320,7 @@ class HIDPPMaster:
         log("HID++", f"switch_device_host: FAILED for '{dev.name}' -> Channel {target_channel} after {elapsed_ms:.1f}ms")
         return False
 
-    def switch_all_to_channel(self, target_channel: int, target_keywords: Optional[List[str]] = None, backend: str = "auto", connection_support: Optional[str] = None) -> Dict[str, bool]:
+    def switch_all_to_channel(self, target_channel: int, target_keywords: Optional[List[str]] = None, backend: str = "auto", connection_support: Optional[str] = None) -> Dict[str, SwitchResult]:
         """
         Switches ALL devices CONCURRENTLY in parallel threads.
         Zero sequential blocking, zero sleep delays.
@@ -1367,37 +1339,32 @@ class HIDPPMaster:
 
         log("HID++", f"switch_all_to_channel: Initiating switch for {len(devices)} device(s) -> Channel {target_channel} (Backend: {backend}, Support: {self.connection_support})")
 
-        results: Dict[str, bool] = {}
+        def dispatch(dev):
+            try:
+                sent = self.switch_device_host(dev, target_channel, backend=backend,
+                                               connection_support=self.connection_support)
+                return SwitchResult.SENT if sent else dev.failure
+            except PermissionError:
+                return SwitchResult.DENIED
+            except Exception as exc:
+                log("HID++", f"{dev.name}: {exc}")
+                return SwitchResult.FAILED
 
-        if backend == "solaar":
-            # Solaar CLI calls are serialized by _solaar_lock; dispatch sequentially
-            # to avoid threadpool lock contention, thread starvation, and timeout exceptions.
-            for dev in devices:
-                key = f"{dev.name} ({dev.transport.value})"
-                results[key] = self.switch_device_host(dev, target_channel, backend=backend, connection_support=self.connection_support)
-        else:
-            # Direct kernel hidraw/hidapi writes can execute concurrently
-            def do_switch(d: LogitechDevice):
-                ok = self.switch_device_host(d, target_channel, backend=backend, connection_support=self.connection_support)
-                return (f"{d.name} ({d.transport.value})", ok)
-
-            futures = [self._executor.submit(do_switch, dev) for dev in devices]
-            dev_timeout = max(5.0, len(devices) * 3.0)
-            for f in futures:
-                try:
-                    key, ok = f.result(timeout=dev_timeout)
-                    results[key] = ok
-                except Exception as ex:
-                    log("HID++", f"Device switch future exception: {ex}")
-
-        # Quick retry for any failed device with fallback backend (NO blocking 8-second hardware rescan!)
-        failed = [dev for dev in devices if not results.get(f"{dev.name} ({dev.transport.value})", False)]
-        if failed:
-            log("HID++", f"Retrying switch for {[d.name for d in failed]} with fallback backend...")
-            fallback_backend = "direct" if backend == "solaar" else "solaar"
-            for f_dev in failed:
-                key = f"{f_dev.name} ({f_dev.transport.value})"
-                results[key] = self.switch_device_host(f_dev, target_channel, backend=fallback_backend, connection_support=self.connection_support)
-
+        # Preserve every result, even for two identical keyboards. Never retry
+        # a timed-out command while its worker might still be writing.
+        pending = {}
+        for number, dev in enumerate(devices, 1):
+            dev.ambiguous_alias = any(other is not dev and other.solaar_name == dev.solaar_name
+                                      for other in devices)
+            key = f"{number}. {dev.name} ({dev.transport.value})"
+            pending[key] = self._executor.submit(dispatch, dev)
+        results = {}
+        deadline = time.monotonic() + max(5.0, len(devices) * 3.0)
+        for key, future in pending.items():
+            try:
+                results[key] = future.result(timeout=max(0, deadline - time.monotonic()))
+            except FutureTimeout:
+                future.cancel()
+                results[key] = SwitchResult.TIMEOUT
+            log("HID++", f"{key}: {results[key].value}")
         return results
-

@@ -370,10 +370,17 @@ namespace Lunifier.Windows.Core
             }
         }
 
-        private void CloseConnection()
+        private void CloseConnection(Socket? expected = null)
         {
             lock (_connLock)
             {
+                if (expected != null && expected != _activeConnection)
+                {
+                    expected.Dispose();
+                    return;
+                }
+                _pending = null;
+                _incoming = _ready = null;
                 if (_activeConnection != null)
                 {
                     try { _activeConnection.Close(); } catch { }
@@ -391,48 +398,87 @@ namespace Lunifier.Windows.Core
         {
             lock (_connLock)
             {
+                _pending = null;
+                _incoming = _ready = null;
                 _activeConnection = sock;
                 _isConnected = true;
                 try { OnPeerStatusChanged?.Invoke(true); } catch { }
             }
         }
 
-        public bool SendMessage(Dictionary<string, object?> message)
+        private readonly object _sendLock = new();
+
+        public bool SendMessage(Dictionary<string, object?> message, Socket? expected = null)
         {
             Socket? conn;
             lock (_connLock) conn = _activeConnection;
 
-            if (conn == null || !conn.Connected)
+            if (conn == null || !conn.Connected || (expected != null && conn != expected))
                 return false;
 
             try
             {
                 var json = JsonSerializer.Serialize(message) + "\n";
                 var bytes = Encoding.UTF8.GetBytes(json);
-                conn.Send(bytes);
+                lock (_sendLock)
+                {
+                    for (int offset = 0; offset < bytes.Length;)
+                    {
+                        int written = conn.Send(bytes, offset, bytes.Length - offset, SocketFlags.None);
+                        if (written == 0) return false;
+                        offset += written;
+                    }
+                }
                 return true;
             }
             catch (Exception ex)
             {
                 AppLogger.Log("BluetoothPeer", $"Send error: {ex.Message}");
-                CloseConnection();
+                CloseConnection(conn);
                 return false;
             }
         }
 
-        public bool NotifySwitchOut(string exitEdge, double ratio, string? clipboardText = null)
+        public int LocalChannel { get; set; }
+        public Func<double> Movement { get; set; } = () => 0;
+        private record Request(Socket Connection, string Id, long Expires);
+        private record Pending(Request Request, string Edge, double Ratio, Func<string?> Clipboard);
+        private Pending? _pending;
+        private Request? _incoming;
+        private Request? _ready;
+
+        private bool Configured(Socket socket) =>
+            socket.RemoteEndPoint is BluetoothEndPoint ep && ep.Address != 0 &&
+            ep.Address == BluetoothEndPoint.ParseMac(PeerAddress);
+
+        public void ConfirmSwitch(int channel, string edge, double ratio, Func<string?> clipboard)
         {
-            ResetBackoff();
-            var payload = new Dictionary<string, object?>
+            Socket? conn;
+            lock (_connLock) conn = _activeConnection;
+            if (conn == null || !Configured(conn)) return;
+            var id = Guid.NewGuid().ToString("N");
+            var request = new Request(conn, id, Environment.TickCount64 + 2000);
+            lock (_connLock) _pending = new Pending(request, edge, ratio, clipboard);
+            SendMessage(new() { ["type"] = "SWITCH_PROBE", ["id"] = id, ["channel"] = channel }, conn);
+        }
+
+        private async Task AwaitMotion(Request request)
+        {
+            double baseline = Movement();
+            while (Environment.TickCount64 < request.Expires)
             {
-                { "type", "SWITCH_OUT" },
-                { "from_host", HostName },
-                { "exit_edge", exitEdge },
-                { "ratio", ratio },
-                { "clipboard", clipboardText },
-                { "timestamp", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0 }
-            };
-            return SendMessage(payload);
+                lock (_connLock)
+                {
+                    if (_incoming != request || request.Connection != _activeConnection) return;
+                    if (Movement() > baseline) _ready = request;
+                }
+                if (_ready == request)
+                {
+                    SendMessage(new() { ["type"] = "SWITCH_READY", ["id"] = request.Id }, request.Connection);
+                    return;
+                }
+                await Task.Delay(20).ConfigureAwait(false);
+            }
         }
 
         public bool SendClipboardText(string text)
@@ -614,7 +660,13 @@ namespace Lunifier.Windows.Core
                     }
                     else
                     {
-                        ProcessMessage(root);
+                        if (!Configured(client)) break;
+                        if (!isPairedSession)
+                        {
+                            SetActiveConnection(client);
+                            isPairedSession = true;
+                        }
+                        ProcessMessage(root, client);
                     }
                 }
             }
@@ -626,7 +678,7 @@ namespace Lunifier.Windows.Core
             {
                 if (isPairedSession)
                 {
-                    CloseConnection();
+                    CloseConnection(client);
                 }
                 else
                 {
@@ -648,12 +700,13 @@ namespace Lunifier.Windows.Core
                         continue;
                     }
 
+                    Socket? sock = null;
                     try
                     {
                         ulong mac = BluetoothEndPoint.ParseMac(PeerAddress);
                         if (mac != 0)
                         {
-                            var sock = new Socket(AF_BTH, SocketType.Stream, BTHPROTO_RFCOMM);
+                            sock = new Socket(AF_BTH, SocketType.Stream, BTHPROTO_RFCOMM);
                             var ep = new BluetoothEndPoint(mac, RfcommPort);
                             sock.Connect(ep);
 
@@ -672,7 +725,7 @@ namespace Lunifier.Windows.Core
                                 if (string.IsNullOrEmpty(line)) continue;
 
                                 using var doc = JsonDocument.Parse(line);
-                                ProcessMessage(doc.RootElement);
+                                ProcessMessage(doc.RootElement, sock);
                             }
                         }
                     }
@@ -691,7 +744,7 @@ namespace Lunifier.Windows.Core
                     }
                     finally
                     {
-                        CloseConnection();
+                        if (sock != null) CloseConnection(sock);
                     }
                 }
                 else
@@ -701,12 +754,43 @@ namespace Lunifier.Windows.Core
             }
         }
 
-        private void ProcessMessage(JsonElement root)
+        private void ProcessMessage(JsonElement root, Socket conn)
         {
             var type = root.TryGetProperty("type", out var tProp) ? tProp.GetString() : null;
 
-            if (type == "SWITCH_OUT")
+            if (type is "SWITCH_PROBE" or "SWITCH_READY" or "SWITCH_OUT")
             {
+                if (!Configured(conn) || !root.TryGetProperty("id", out var prop) ||
+                    prop.GetString() is not { Length: 32 } id) return;
+                Pending? pending = null;
+                lock (_connLock)
+                {
+                    if (_activeConnection != conn) return;
+                    if (type == "SWITCH_PROBE")
+                    {
+                        if (LocalChannel is < 1 or > 3 || !root.TryGetProperty("channel", out var ch) ||
+                            ch.GetInt32() != LocalChannel) return;
+                        _ready = null;
+                        _incoming = new Request(conn, id, Environment.TickCount64 + 2000);
+                        _ = AwaitMotion(_incoming);
+                        return;
+                    }
+                    var request = type == "SWITCH_READY" ? _pending?.Request : _ready;
+                    if (request == null || request.Connection != conn || request.Id != id ||
+                        Environment.TickCount64 >= request.Expires) return;
+                    if (type == "SWITCH_READY")
+                    {
+                        pending = _pending;
+                        _pending = null;
+                    }
+                    else _ready = _incoming = null;
+                }
+                if (pending != null)
+                {
+                    SendMessage(new() { ["type"] = "SWITCH_OUT", ["id"] = id, ["exit_edge"] = pending.Edge,
+                        ["ratio"] = pending.Ratio, ["clipboard"] = pending.Clipboard() }, conn);
+                    return;
+                }
                 var exitEdge = root.TryGetProperty("exit_edge", out var eProp) ? eProp.GetString() ?? "right" : "right";
                 var ratio = root.TryGetProperty("ratio", out var rProp) ? rProp.GetDouble() : 0.5;
                 var clip = root.TryGetProperty("clipboard", out var cProp) ? cProp.GetString() : null;

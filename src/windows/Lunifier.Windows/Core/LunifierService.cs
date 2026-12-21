@@ -54,6 +54,8 @@ namespace Lunifier.Windows.Core
             {
                 BtPeer = new BluetoothPeer(Config.HostName, Config.BtPeerAddress, Config.BtRfcommPort)
                 {
+                    LocalChannel = Config.MyChannel,
+                    Movement = () => Detector?.LastMovement ?? 0,
                     OnSwitchReceived = OnIncomingSwitch,
                     OnPeerStatusChanged = connected =>
                     {
@@ -100,6 +102,9 @@ namespace Lunifier.Windows.Core
             StateChanged?.Invoke(false);
         }
 
+        public static bool CanRequestHandoff(IReadOnlyDictionary<string, SwitchResult> results) =>
+            results.Count > 0 && results.Values.All(r => r == SwitchResult.Sent);
+
         private void OnEdgeTriggered(string edge, int x, int y, double ratio, string monitorId, int targetChannel)
         {
             if (_isSwitchingActive)
@@ -140,18 +145,14 @@ namespace Lunifier.Windows.Core
                         var results = Hidpp.SwitchAllToChannel(targetChannel, Config.Devices);
                         var elapsed = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
 
-                        foreach (var (devName, success) in results)
+                        AppLogger.Log("Lunifier", $"Hardware dispatch completed in {elapsed:F1}ms");
+                        if (!CanRequestHandoff(results))
                         {
-                            AppLogger.Log("Lunifier", $"Device '{devName}' -> Channel {targetChannel}: {(success ? "SUCCESS" : "FAILED")}");
+                            AppLogger.Log("Lunifier", "Incomplete switch. Skipping cursor and clipboard sync.");
+                            return;
                         }
-                        AppLogger.Log("Lunifier", $"Hardware switch sequence completed in {elapsed:F1}ms");
-
-                        // Async notify peer over Bluetooth
-                        if (BtPeer != null && BtPeer.IsConnected)
-                        {
-                            string? clip = Config.SyncClipboard ? ClipboardHelper.GetText() : null;
-                            BtPeer.NotifySwitchOut(edge, ratio, clip);
-                        }
+                        BtPeer?.ConfirmSwitch(targetChannel, edge, ratio,
+                            () => Config.SyncClipboard ? ClipboardHelper.GetText() : null);
                     }
                 }
                 finally
@@ -185,7 +186,7 @@ namespace Lunifier.Windows.Core
                 };
             }
 
-            CursorHelper.PositionAtEntry(entryEdge, ratio, bounds);
+            if (Config.SyncCursorPosition) CursorHelper.PositionAtEntry(entryEdge, ratio, bounds);
             Detector?.NotifySwitchedIn(entryEdge);
         }
     }

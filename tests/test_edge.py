@@ -57,7 +57,7 @@ def test_multi_edge_detector():
     assert detector._get_triggered_edge(960, 540) is None
 
 
-def test_app_edge_triggered_steps_back_cursor(monkeypatch):
+def test_app_edge_arms_guard_without_linux_cursor_warp(monkeypatch):
     from lunifier.app import LunifierApp
     from lunifier.config import AppConfig
 
@@ -66,19 +66,21 @@ def test_app_edge_triggered_steps_back_cursor(monkeypatch):
         target_channel=1,
         devices=["MX Keys", "MX Master 3"]
     )
+    monkeypatch.setattr("lunifier.hidpp.HIDPPMaster.scan_devices", lambda *a, **k: [])
     app = LunifierApp(config=cfg)
 
+    from lunifier.hidpp import SwitchResult
     # Mock hidpp to avoid real device access
-    monkeypatch.setattr(app.hidpp, "switch_all_to_channel", lambda target_ch, devs, *args, **kwargs: {"MX Keys": True, "MX Master 3": True})
+    monkeypatch.setattr(app.hidpp, "switch_all_to_channel", lambda target_ch, devs, *args, **kwargs: {"MX Keys": SwitchResult.SENT, "MX Master 3": SwitchResult.SENT})
 
     cursor_moved = []
     monkeypatch.setattr(app.cursor_mgr, "set_cursor_pos", lambda x, y: cursor_moved.append((x, y)) or True)
 
     app._handle_edge_triggered("right", 2560, 772, 0.37)
 
-    assert len(cursor_moved) == 1
-    # 2560 - 60 = 2500 (inward repositioning)
-    assert cursor_moved[0] == (2500, 772)
+    assert not cursor_moved
+    assert app.edge_detector._is_switched_out
+    assert app.edge_detector._last_known_cursor_pos == (2560, 772)
 
 def test_edge_detector_approach_direction():
     import time

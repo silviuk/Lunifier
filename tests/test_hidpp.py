@@ -186,10 +186,10 @@ def test_solaar_fallback_uses_clean_env_and_numeric_channel(monkeypatch):
     assert res is True
     assert len(executed_cmds) > 0
 
-    # Solaar config change-host uses 0-indexed host numbers (0 for Host 1, 1 for Host 2, 2 for Host 3)
+    # Solaar CLI selects a one-based choice.
     first_cmd = executed_cmds[0]
     assert first_cmd[:3] == ["/usr/bin/solaar", "config", "MX Keys"]
-    assert first_cmd[3:] in (["change-host", "1"], ["change-host", "2"])
+    assert first_cmd[3:] == ["change-host", "2"]
 
     # Ensure DISPLAY and WAYLAND_DISPLAY are stripped to prevent Solaar GApplication bug
     first_env = executed_envs[0]
@@ -513,7 +513,6 @@ def test_connection_support_scan_filtering(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(lunifier.hidpp, "hid", None)
     monkeypatch.setattr(master, "_scan_linux_sysfs", lambda keywords: ([dev_bt, dev_rx], []))
-    monkeypatch.setattr(master, "_scan_solaar_config", lambda rx, keywords: [])
     master._solaar_path = None
 
     # 1. With connection_support = "both"
@@ -588,9 +587,9 @@ def test_solaar_offline_device_early_exit(monkeypatch):
 
     dev = LogitechDevice(name="Logitech MX Keys", path=b"/dev/hidraw1", transport=TransportType.UNIFYING)
     
-    # Device already offline/switched: should exit immediately without trying dozens of permutations
+    # Offline is not confirmation: should exit immediately without trying dozens of permutations
     ok = master._switch_via_solaar(dev, target_channel=1, channel_index=0)
-    assert ok is True  # Counted as already switched
+    assert ok is False
     assert len(calls) == 1
 
 
@@ -632,3 +631,45 @@ def test_load_hid_backend(monkeypatch, platform, available, expected, attempts):
     monkeypatch.setattr(importlib, "import_module", fake_import)
     assert hidpp._load_hid_backend() is modules.get(expected)
     assert calls == attempts
+
+
+def test_identical_bolt_receivers(monkeypatch):
+    from lunifier import hidpp
+    from types import SimpleNamespace
+    master = HIDPPMaster()
+    monkeypatch.setattr(hidpp.sys, "platform", "linux")
+    monkeypatch.setattr(master, "_scan_linux_sysfs", lambda *args: ([], []))
+    master._solaar_path = None
+    endpoints = [dict(product_id=0xc548, usage_page=0xff00, usage=u,
+                      path=f"/dev/hidraw{n}".encode())
+                 for n, u in [(1, 1), (3, 1), (4, 2), (2, 2)]]
+    monkeypatch.setattr(hidpp, "hid", SimpleNamespace(enumerate=lambda *a: endpoints))
+    monkeypatch.setattr(hidpp, "receiver_key", lambda p: (int(p[-1:])-1)//2)
+
+    def paired(long_path, short_path, pid, transport, **kwargs):
+        return [LogitechDevice("MX Keys", long_path, transport, device_index=1,
+                               short_path=short_path)]
+    monkeypatch.setattr(master, "_query_receiver_paired_devices", paired)
+    devs = master.scan_devices()
+    assert {(d.path, d.short_path) for d in devs} == {
+        (b"/dev/hidraw2", b"/dev/hidraw1"), (b"/dev/hidraw4", b"/dev/hidraw3")}
+    assert all(d.all_paths == [d.path] for d in devs)
+    monkeypatch.setattr(master, "switch_device_host", lambda *a, **k: True)
+    assert len(master.switch_all_to_channel(2)) == 2
+
+
+@pytest.mark.parametrize("channel", [1, 2, 3])
+def test_solaar_cached_failure_never_changes_target(monkeypatch, channel):
+    from lunifier import hidpp
+    from unittest.mock import Mock
+    master = HIDPPMaster()
+    master._solaar_path = "solaar"
+    monkeypatch.setattr(hidpp.sys, "platform", "linux")
+    dev = LogitechDevice("MX Keys", b"/dev/solaar", TransportType.BOLT)
+    master._solaar_confirmed_cache[dev.name] = (dev.name, "1")
+    run = Mock(return_value=Mock(returncode=1, stderr="error"))
+    monkeypatch.setattr(hidpp.subprocess, "run", run)
+    assert not master._switch_via_solaar(dev, channel, channel-1)
+    assert run.called
+    for call in run.call_args_list:
+        assert call.args[0][-1] in (str(channel), f"Host {channel}")

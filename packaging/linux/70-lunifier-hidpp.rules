@@ -1,0 +1,3 @@
+# Grant access only to the active local seat before 73-seat-late.rules.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c52b|c532|c52f|c548|c547|c539|c53a|c541|c542|c53f|c545", TAG+="uaccess"
+SUBSYSTEM=="hidraw", KERNELS=="0005:046D:B0??.*|0005:046D:B3??.*", TAG+="uaccess"

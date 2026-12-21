@@ -7,7 +7,7 @@ import threading
 from typing import Optional
 
 from .config import AppConfig
-from .hidpp import HIDPPMaster
+from .hidpp import HIDPPMaster, SwitchResult
 from .edge_detector import ScreenEdgeDetector
 from .clipboard import CursorManager, ClipboardManager
 from .bt_link import BluetoothLink
@@ -58,6 +58,8 @@ class LunifierApp:
                 on_peer_status_changed=self._handle_peer_status_changed,
                 is_mouse_active=lambda: self.edge_detector.is_cursor_moving() if self.edge_detector else False
             )
+            self.bt_link.local_channel = self.config.my_channel
+            self.bt_link.movement = lambda: self.edge_detector.last_movement
         else:
             self.bt_link = None
 
@@ -95,15 +97,19 @@ class LunifierApp:
             )
             elapsed_total = (time.perf_counter() - t0) * 1000.0
 
-            for dev_name, success in results.items():
-                log("Lunifier", f"Device '{dev_name}' -> Channel {target_channel}: {'SUCCESS' if success else 'FAILED'}")
-            log("Lunifier", f"Hardware switch sequence completed in {elapsed_total:.1f}ms")
-
-            if self.bt_link and self.bt_link.is_connected:
-                clipboard_content = ClipboardManager.get_text() if self.config.sync_clipboard else None
-                self.bt_link.notify_switch_out(edge, ratio, clipboard_content)
+            log("Lunifier", f"Hardware dispatch completed in {elapsed_total:.1f}ms")
+            self._finish_switch(results, target_channel, edge, ratio)
 
         threading.Thread(target=worker, daemon=True).start()
+
+    def _finish_switch(self, results, target_channel, edge, ratio):
+        if not results or any(r is not SwitchResult.SENT for r in results.values()):
+            log("Lunifier", "Incomplete switch. Skipping cursor and clipboard sync.")
+            return
+        peer = self.bt_link
+        if peer and peer.is_connected:
+            peer.confirm_switch(target_channel, edge, ratio,
+                                lambda: ClipboardManager.get_text() if self.config.sync_clipboard else None)
 
     def _handle_incoming_switch(self, partner_exit_edge: str, ratio: float, clipboard_text: Optional[str]) -> None:
         log("Lunifier", f"<<< INCOMING TRANSFER from partner (Exit Edge: '{partner_exit_edge}', Ratio: {ratio:.2f}) <<<")
@@ -117,7 +123,8 @@ class LunifierApp:
             opposites = {"right": "left", "left": "right", "top": "bottom", "bottom": "top"}
             entry_edge = opposites.get(partner_exit_edge, "left")
 
-        self.cursor_mgr.position_cursor_at_entry(entry_edge, ratio, bounds)
+        if self.config.sync_cursor_position:
+            self.cursor_mgr.position_cursor_at_entry(entry_edge, ratio, bounds)
         if self.edge_detector:
             self.edge_detector.notify_switched_in(entry_edge)
 

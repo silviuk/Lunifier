@@ -486,6 +486,12 @@ class BluetoothLink:
         self.on_pair_request = on_pair_request
         self.on_pair_response = on_pair_response
         self.is_mouse_active = is_mouse_active
+        self.local_channel = None
+        self.movement = lambda: 0
+        self._pending = None
+        self._incoming = None
+        self._ready_token = None
+        self._send_lock = threading.Lock()
 
         self._running = False
         self._is_connected = False
@@ -627,8 +633,12 @@ class BluetoothLink:
                 pass
         log("BluetoothLink", "Bluetooth link service stopped.")
 
-    def _close_conn(self) -> None:
+    def _close_conn(self, expected=None) -> None:
         with self._lock:
+            if expected is not None and expected is not self._active_conn:
+                expected.close()
+                return
+            self._pending = self._incoming = self._ready_token = None
             if self._active_conn:
                 try:
                     self._active_conn.close()
@@ -645,6 +655,7 @@ class BluetoothLink:
 
     def _set_active_conn(self, sock: socket.socket) -> None:
         with self._lock:
+            self._pending = self._incoming = self._ready_token = None
             self._active_conn = sock
             self._is_connected = True
             if self.on_peer_status_changed:
@@ -653,40 +664,50 @@ class BluetoothLink:
                 except Exception:
                     pass
 
-    def send_message(self, msg_dict: Dict[str, Any]) -> bool:
+    def send_message(self, msg_dict: Dict[str, Any], expected=None) -> bool:
         """
         Sends a JSON message over the active Bluetooth connection.
         All data transfers are conducted exclusively over Bluetooth RFCOMM.
         """
         with self._lock:
             conn = self._active_conn
-        if not conn:
+        if not conn or (expected is not None and conn is not expected):
             return False
 
         try:
             line = (json.dumps(msg_dict) + "\n").encode("utf-8")
-            conn.sendall(line)
+            with self._send_lock:
+                conn.sendall(line)
             return True
         except Exception as e:
             log("BluetoothLink", f"Bluetooth send error: {e}")
-            self._close_conn()
+            self._close_conn(conn)
             return False
 
-    def notify_switch_out(self, exit_edge: str, ratio: float, clipboard_text: Optional[str] = None) -> bool:
-        """
-        Informs partner host over Bluetooth that the mouse has crossed into its screen.
-        Exchanges cursor alignment and encrypted clipboard payload.
-        """
-        self.reset_backoff()
-        payload = {
-            "type": "SWITCH_OUT",
-            "from_host": self.host_name,
-            "exit_edge": exit_edge,
-            "ratio": ratio,
-            "clipboard": clipboard_text,
-            "timestamp": time.time()
-        }
-        return self.send_message(payload)
+    def confirm_switch(self, channel, edge, ratio, read_clipboard):
+        # A HID write only confirms dispatch. Wait for fresh motion on the
+        # destination before reading the clipboard, even when every write worked.
+        conn = self._active_conn
+        if not conn or not self._configured(conn):
+            return False
+        token = secrets.token_hex(16)
+        self._pending = (conn, token, time.monotonic() + 2, edge, ratio, read_clipboard)
+        return self.send_message({"type": "SWITCH_PROBE", "id": token, "channel": channel}, conn)
+
+    def _configured(self, conn):
+        try:
+            return bool(self.peer_mac) and conn.getpeername()[0].upper() == self.peer_mac
+        except OSError:
+            return False
+
+    def _await_motion(self, request, baseline):
+        conn, token, expires = request
+        while self._incoming is request and conn is self._active_conn and time.monotonic() < expires:
+            if self.movement() > baseline:
+                self._ready_token = token
+                self.send_message({"type": "SWITCH_READY", "id": token}, conn)
+                return
+            time.sleep(0.02)
 
     def send_clipboard_sync(self, clipboard_text: str) -> bool:
         """Transmits clipboard text directly to partner over Bluetooth."""
@@ -743,9 +764,8 @@ class BluetoothLink:
 
                 while self._running:
                     try:
-                        conn, peer_info = self._server_sock.accept()
-                        remote_mac = peer_info[0] if isinstance(peer_info, (list, tuple)) and peer_info else ""
-                        setattr(conn, "_peer_mac", remote_mac)
+                        conn, _ = self._server_sock.accept()
+
                         # Handle in thread so probes don't block ongoing operations
                         threading.Thread(target=self._handle_incoming_connection, args=(conn,), daemon=True).start()
                     except Exception as ex:
@@ -811,18 +831,22 @@ class BluetoothLink:
                             pass
                         return
 
+                    if mtype != "PAIR_REQUEST" and not self._configured(conn):
+                        return
+                    if mtype == "PAIR_REQUEST":
+                        msg["from_mac"] = conn.getpeername()[0]
                     # 2. Session messages & PAIR_REQUEST
                     if not is_paired_session:
                         self._set_active_conn(conn)
                         is_paired_session = True
                         conn.settimeout(None)
-                    self._process_message(msg)
+                    self._process_message(msg, conn)
         except Exception as e:
             if is_paired_session:
                 log("BluetoothLink", f"Bluetooth connection ended: {e}")
         finally:
             if is_paired_session:
-                self._close_conn()
+                self._close_conn(conn)
             else:
                 try:
                     conn.close()
@@ -878,13 +902,13 @@ class BluetoothLink:
                         continue
                     try:
                         msg = json.loads(line)
-                        self._process_message(msg)
+                        self._process_message(msg, conn)
                     except json.JSONDecodeError:
                         pass
         except Exception as e:
             log("BluetoothLink", f"Connection error: {e}")
         finally:
-            self._close_conn()
+            self._close_conn(conn)
 
     def request_pairing(self,
                         target_mac: str,
@@ -949,11 +973,37 @@ class BluetoothLink:
 
         threading.Thread(target=worker, name="BTPairReqThread", daemon=True).start()
 
-    def _process_message(self, msg: Dict[str, Any]) -> None:
+    def _process_message(self, msg: Dict[str, Any], conn=None) -> None:
+        if conn is not None and conn is not self._active_conn:
+            return
         mtype = msg.get("type")
         if mtype == "PING":
             self.send_message({"type": "PONG", "from_host": self.host_name})
-        elif mtype == "SWITCH_OUT":
+        elif mtype in ("SWITCH_PROBE", "SWITCH_READY", "SWITCH_OUT"):
+            token = msg.get("id")
+            if not conn or not self._configured(conn) or not isinstance(token, str) or len(token) != 32:
+                return
+            if mtype == "SWITCH_PROBE":
+                if self.local_channel not in (1, 2, 3) or msg.get("channel") != self.local_channel:
+                    return
+                self._ready_token = None
+                self._incoming = (conn, token, time.monotonic() + 2)
+                threading.Thread(target=self._await_motion,
+                                 args=(self._incoming, self.movement()), daemon=True).start()
+                return
+            request = self._pending if mtype == "SWITCH_READY" else self._incoming
+            if not request or request[:2] != (conn, token) or time.monotonic() >= request[2]:
+                return
+            if mtype == "SWITCH_READY":
+                self._pending = None
+                _, _, _, edge, ratio, read_clipboard = request
+                self.send_message({"type": "SWITCH_OUT", "id": token, "exit_edge": edge,
+                                   "ratio": ratio, "clipboard": read_clipboard()}, conn)
+                return
+            if self._ready_token != token:
+                return
+            self._incoming = None
+            self._ready_token = None
             exit_edge = msg.get("exit_edge", "right")
             ratio = float(msg.get("ratio", 0.5))
             clip = msg.get("clipboard")

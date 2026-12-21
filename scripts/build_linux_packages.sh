@@ -8,7 +8,7 @@ LINUX_SRC_DIR="$ROOT_DIR/src/linux/lunifier-adwaita"
 
 mkdir -p "$DIST_DIR"
 
-VERSION="${1:-2.2.3}"
+VERSION="${1:-2.2.4}"
 TARGET_EDITION="${2:-all}" # "standard", "nobtsync", or "all"
 
 build_edition() {
@@ -86,7 +86,7 @@ set -e
 if [ "$1" = "configure" ]; then
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules || true
-        udevadm trigger || true
+        udevadm trigger --subsystem-match=hidraw --action=add || true
     fi
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
         gtk-update-icon-cache -f -t /usr/share/icons/hicolor >/dev/null 2>&1 || true
@@ -180,10 +180,7 @@ FEAT_EOF
         cp "$LINUX_SRC_DIR/resources/icon.svg" "$DEB_BUILD_DIR/usr/share/icons/hicolor/scalable/status/${PKG_NAME}.svg"
     fi
 
-    # 6. Udev rule
-    cat << 'EOF' > "$DEB_BUILD_DIR/etc/udev/rules.d/99-logitech-hidpp.rules"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", MODE="0666"
-EOF
+    install -m 644 "$ROOT_DIR/packaging/linux/70-lunifier-hidpp.rules" "$DEB_BUILD_DIR/etc/udev/rules.d/"
 
     # 7. Desktop entry
     cat << 'EOF' > "$DEB_BUILD_DIR/usr/share/applications/lunifier.desktop"
@@ -239,6 +236,7 @@ EOF
     mkdir -p "$TAR_BUILD_DIR"
 
     cp -r "$LINUX_SRC_DIR/"* "$TAR_BUILD_DIR/"
+    cp "$ROOT_DIR/packaging/linux/70-lunifier-hidpp.rules" "$TAR_BUILD_DIR/"
     cp "$ROOT_DIR/setup_linux.sh" "$TAR_BUILD_DIR/"
     cp "$ROOT_DIR/README.md" "$TAR_BUILD_DIR/"
     rm -rf "$TAR_BUILD_DIR/lunifier/__pycache__"

@@ -20,6 +20,8 @@ namespace Lunifier.Windows.Core
         GenericHid
     }
 
+    public enum SwitchResult { Sent, Offline, PermissionDenied, Unsupported, Failed }
+
     public class LogitechDevice
     {
         public string Name { get; set; } = string.Empty;
@@ -58,7 +60,7 @@ namespace Lunifier.Windows.Core
 
         public string ConnectionSupport { get; set; } = "both"; // "both", "unifying", "bluetooth"
 
-        private readonly ConcurrentDictionary<(ushort Pid, byte Slot), LogitechDevice> _receiverSlotsCache = new();
+        private readonly ConcurrentDictionary<(string Path, byte Slot), LogitechDevice> _receiverSlotsCache = new();
         private List<LogitechDevice> _cachedDevices = new();
         private double _lastScanTime;
         private readonly object _scanLock = new();
@@ -466,16 +468,8 @@ namespace Lunifier.Windows.Core
                     var paired = QueryReceiverPairedDevices(rx.LongPath, rx.ShortPath, rx.Pid, transport);
                     foreach (var pDev in paired)
                     {
-                        if (seenNames.Add(pDev.Name))
-                        {
-                            found.Add(pDev);
-                        }
-                        else
-                        {
-                            var existing = found.FirstOrDefault(d => string.Equals(d.Name, pDev.Name, StringComparison.OrdinalIgnoreCase));
-                            if (existing != null && !existing.AllPaths.Contains(pDev.Path))
-                                existing.AllPaths.Add(pDev.Path);
-                        }
+                        seenNames.Add(pDev.Name);
+                        found.Add(pDev);
                     }
                 }
 
@@ -517,7 +511,7 @@ namespace Lunifier.Windows.Core
                     else
                     {
                         var existing = found.FirstOrDefault(d => string.Equals(d.Name, primary.Name, StringComparison.OrdinalIgnoreCase));
-                        if (existing != null)
+                        if (existing != null && !existing.IsReceiver)
                         {
                             foreach (var s in sorted)
                             {
@@ -532,54 +526,18 @@ namespace Lunifier.Windows.Core
                 foreach (var rx in receivers.Values)
                 {
                     if (string.IsNullOrEmpty(rx.LongPath)) continue;
-                    var cachedForReceiver = _receiverSlotsCache.Where(kv => kv.Key.Pid == rx.Pid).Select(kv => kv.Value).ToList();
+                    var cachedForReceiver = _receiverSlotsCache.Where(kv => kv.Key.Path == rx.LongPath).Select(kv => kv.Value).ToList();
                     foreach (var cDev in cachedForReceiver)
                     {
                         cDev.Path = rx.LongPath;
                         cDev.ShortPath = rx.ShortPath;
-                        if (seenNames.Add(cDev.Name))
+                        if (!found.Any(d => d.Path == rx.LongPath && d.DeviceIndex == cDev.DeviceIndex))
                         {
                             found.Add(cDev);
                             AppLogger.Log("HID++", $"Retained sleeping receiver device on Slot {cDev.DeviceIndex}: '{cDev.Name}'");
                         }
                     }
 
-                    if (found.Count == 0 && cachedForReceiver.Count == 0)
-                    {
-                        var allPaths = new List<string> { rx.LongPath };
-                        if (!string.IsNullOrEmpty(rx.ShortPath) && !allPaths.Contains(rx.ShortPath))
-                            allPaths.Add(rx.ShortPath);
-
-                        // Synthesize paired slot 1 (Keyboard) and slot 2 (Mouse)
-                        var devKeyboard = new LogitechDevice
-                        {
-                            Name = "Logitech Keyboard (Receiver Slot 1)",
-                            Path = rx.LongPath,
-                            ShortPath = rx.ShortPath,
-                            Transport = IdentifyTransport(rx.Pid, rx.LongPath),
-                            DeviceIndex = 1,
-                            Vid = LogitechVid,
-                            Pid = rx.Pid,
-                            ChangeHostFeatureIndex = 0x09,
-                            FeatureResolved = false,
-                            AllPaths = new List<string>(allPaths)
-                        };
-                        var devMouse = new LogitechDevice
-                        {
-                            Name = "Logitech Mouse (Receiver Slot 2)",
-                            Path = rx.LongPath,
-                            ShortPath = rx.ShortPath,
-                            Transport = IdentifyTransport(rx.Pid, rx.LongPath),
-                            DeviceIndex = 2,
-                            Vid = LogitechVid,
-                            Pid = rx.Pid,
-                            ChangeHostFeatureIndex = 0x08,
-                            FeatureResolved = false,
-                            AllPaths = new List<string>(allPaths)
-                        };
-                        if (seenNames.Add(devKeyboard.Name)) found.Add(devKeyboard);
-                        if (seenNames.Add(devMouse.Name)) found.Add(devMouse);
-                    }
                 }
 
                 _cachedDevices = found;
@@ -603,7 +561,7 @@ namespace Lunifier.Windows.Core
             var parts = path.Split('#');
             if (parts.Length >= 3)
             {
-                return System.Text.RegularExpressions.Regex.Replace(parts[2], @"&[0-9a-fA-F]+&[0-9a-fA-F]+$", "");
+                return System.Text.RegularExpressions.Regex.Replace(parts[2], @"&[0-9a-fA-F]{4}$", "");
             }
             return path;
         }
@@ -828,7 +786,7 @@ namespace Lunifier.Windows.Core
                             };
 
                             results.Add(dev);
-                            _receiverSlotsCache[(pid, idx)] = dev;
+                            _receiverSlotsCache[(longPath, idx)] = dev;
                             foundLive = true;
                             AppLogger.Log("HID++", $"Receiver paired device discovered on Slot {idx}: '{dev.Name}' (Feat=0x{chFeat:X2})");
                         }
@@ -865,7 +823,7 @@ namespace Lunifier.Windows.Core
                             };
 
                             results.Add(dev);
-                            _receiverSlotsCache[(pid, idx)] = dev;
+                            _receiverSlotsCache[(longPath, idx)] = dev;
                             AppLogger.Log("HID++", $"Receiver paired device (NVRAM, sleeping) on Slot {idx}: '{dev.Name}' (WPID=0x{pInfo.Wpid:X4})");
                         }
                     }
@@ -898,12 +856,12 @@ namespace Lunifier.Windows.Core
             }).ToList();
         }
 
-        public bool SwitchDeviceHost(LogitechDevice dev, int targetChannel)
+        public SwitchResult SwitchDeviceHost(LogitechDevice dev, int targetChannel)
         {
-            if (!IsTransportSupported(dev.Transport))
+            if (targetChannel is < 1 or > 3 || !IsTransportSupported(dev.Transport))
             {
                 AppLogger.Log("HID++", $"Skipping switch for '{dev.Name}': {dev.Transport} not enabled in setting '{ConnectionSupport}'");
-                return false;
+                return SwitchResult.Unsupported;
             }
 
             var channelIndex = (byte)Math.Clamp(targetChannel - 1, 0, 2);
@@ -911,6 +869,7 @@ namespace Lunifier.Windows.Core
 
             AppLogger.Log("HID++", $"switch_device_host: '{dev.Name}' [{dev.Transport}] -> Channel {targetChannel} (Host Index: {channelIndex})");
 
+            var failure = SwitchResult.Failed;
             var pathsToTry = new List<string>();
             if (!string.IsNullOrEmpty(dev.Path)) pathsToTry.Add(dev.Path);
             foreach (var p in dev.AllPaths)
@@ -943,7 +902,16 @@ namespace Lunifier.Windows.Core
                 try
                 {
                     using var handle = OpenDeviceHandle(devPath);
-                    if (handle.IsInvalid) continue;
+                    if (handle.IsInvalid)
+                    {
+                        failure = Marshal.GetLastWin32Error() switch
+                        {
+                            5 => SwitchResult.PermissionDenied,
+                            2 or 1167 => SwitchResult.Offline,
+                            _ => failure
+                        };
+                        continue;
+                    }
 
                     bool ok = false;
                     bool isShortEndpoint = devPath.ToLowerInvariant().Contains("col01");
@@ -1035,7 +1003,7 @@ namespace Lunifier.Windows.Core
                     {
                         var elapsed = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
                         AppLogger.Log("HID++", $"Fast Win32 switch for '{dev.Name}' -> Channel {targetChannel} [{elapsed:F1}ms]");
-                        return true;
+                        return SwitchResult.Sent;
                     }
                 }
                 catch (Exception ex)
@@ -1046,10 +1014,10 @@ namespace Lunifier.Windows.Core
 
             var failElapsed = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
             AppLogger.Log("HID++", $"switch_device_host: FAILED for '{dev.Name}' -> Channel {targetChannel} after {failElapsed:F1}ms");
-            return false;
+            return failure;
         }
 
-        public Dictionary<string, bool> SwitchAllToChannel(int targetChannel, List<string>? targetKeywords = null)
+        public Dictionary<string, SwitchResult> SwitchAllToChannel(int targetChannel, List<string>? targetKeywords = null)
         {
             var devices = ScanDevices(targetKeywords);
             if (devices.Count == 0)
@@ -1059,7 +1027,9 @@ namespace Lunifier.Windows.Core
 
             AppLogger.Log("HID++", $"switch_all_to_channel: Initiating switch for {devices.Count} device(s) -> Channel {targetChannel}");
 
-            var results = new ConcurrentDictionary<string, bool>();
+            var labels = devices.Select((dev, index) => (dev, index))
+                .ToDictionary(item => item.dev, item => $"{item.index + 1}. {item.dev.Name} ({item.dev.Transport})");
+            var results = new ConcurrentDictionary<string, SwitchResult>();
 
             // Group receiver devices by receiver endpoint so devices sharing the same physical dongle
             // are switched sequentially with 40ms spacing to prevent RF packet collision.
@@ -1078,7 +1048,7 @@ namespace Lunifier.Windows.Core
                     {
                         var dev = groupList[i];
                         var ok = SwitchDeviceHost(dev, targetChannel);
-                        results[$"{dev.Name} ({dev.Transport})"] = ok;
+                        results[labels[dev]] = ok;
 
                         if (i < groupList.Count - 1)
                         {
@@ -1093,13 +1063,14 @@ namespace Lunifier.Windows.Core
                 tasks.Add(Task.Run(() =>
                 {
                     var ok = SwitchDeviceHost(dev, targetChannel);
-                    results[$"{dev.Name} ({dev.Transport})"] = ok;
+                    results[labels[dev]] = ok;
                 }));
             }
 
             Task.WaitAll(tasks.ToArray());
 
-            return new Dictionary<string, bool>(results);
+            foreach (var (label, result) in results) AppLogger.Log("HID++", $"{label}: {result}");
+            return new Dictionary<string, SwitchResult>(results);
         }
     }
 }

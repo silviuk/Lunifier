@@ -1,5 +1,5 @@
 param (
-    [string]$version = "2.2.2",
+    [string]$version = "2.2.4",
     [switch]$NoBtSync
 )
 $ErrorActionPreference = "Stop"

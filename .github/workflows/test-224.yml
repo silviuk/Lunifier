@@ -1,0 +1,76 @@
+name: Test Lunifier 2.2.4
+on:
+  push:
+    branches: [test-release-2.2.4]
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-hid python3-pytest
+          /usr/bin/python3 -m pytest -q
+          bash -n setup_linux.sh
+          bash scripts/build_linux_packages.sh 2.2.4
+          for package in dist/*.deb; do
+            dpkg-deb -f "$package" Depends | grep -w python3-hid
+            dest=$(mktemp -d)
+            dpkg-deb -x "$package" "$dest"
+            cmp packaging/linux/70-lunifier-hidpp.rules "$dest/etc/udev/rules.d/70-lunifier-hidpp.rules"
+            test ! -f "$dest/etc/udev/rules.d/99-logitech-hidpp.rules"
+            cd "$dest"
+            PYTHONPATH=usr/lib/python3/dist-packages /usr/bin/python3 -c 'from lunifier import hidpp, __version__; assert hidpp.hid and __version__ == "2.2.4"'
+            cd -
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - run: dotnet run --project tests/windows -c Release
+      - shell: pwsh
+        run: |
+          foreach ($suffix in @("", "-nobtsync")) {
+            $extra = @()
+            if ($suffix) { $extra = @("-p:DefineConstants=NO_BTSYNC") }
+            dotnet publish src/windows/Lunifier.Windows -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true @extra -o "out$suffix"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Compress-Archive "out$suffix/Lunifier.exe" "Lunifier-Windows-2.2.4$suffix-x64.zip"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: '*.zip'
+  prerelease:
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum *.deb *.tar.gz *.zip > SHA256SUMS.txt
+          gh release create v2.2.4 *.deb *.tar.gz *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Lunifier 2.2.4 — Windows and Linux test build" --notes "Test build for Bolt detection, identical receivers, Solaar channel selection and safer handoffs. Windows x64 requires .NET 9 Desktop Runtime. Choose the standard edition on both computers for Bluetooth sync. After crossing an edge, keep moving the mouse on the destination within two seconds. Clipboard and cursor sync wait for movement on the requested channel. Older versions can still switch hardware but cannot confirm the handoff. The nobtsync editions disable peer sync.
+
+          Linux uses active-session access for supported devices. Reconnect your receiver after upgrading. Check for custom legacy 99-logitech-hidpp.rules if permissions behave unexpectedly.
+
+          Please test channels 1, 2 and 3 in both directions. Check that offline devices and partial failures leave the remote clipboard unchanged. Physical Bolt validation is still pending. No Store or package feed updates."
