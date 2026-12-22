@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
     private var launchChannel by mutableIntStateOf(0)
     private fun readShortcut(intent: Intent?) {
         val number=intent?.action?.removePrefix(packageName+".channel.")?.toIntOrNull()
-        if (number!=null && number in 1..3 && intent?.action=="$packageName.channel.$number") launchChannel=number
+        if (number!=null && number in 1..3 && intent.action=="$packageName.channel.$number") launchChannel=number
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -43,10 +43,10 @@ class MainActivity : ComponentActivity() {
         return super.onKeyDown(code,event)
     }
 
-    override fun onCreate(state: Bundle?) {
-        super.onCreate(state)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if(state==null) readShortcut(intent)
+        if(savedInstanceState==null) readShortcut(intent)
         val shortcuts=getSystemService(android.content.pm.ShortcutManager::class.java)
         try {
             shortcuts?.dynamicShortcuts=(1..3).map { channel ->

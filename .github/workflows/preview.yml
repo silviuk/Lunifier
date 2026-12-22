@@ -28,7 +28,7 @@ jobs:
           name: android-debug
           path: src/android/build/outputs/apk/debug/*.apk
       - name: Record Android lint results
-        run: cat build/reports/lint-results-debug.txt
+        run: find build -name lint-results-debug.txt -print -exec cat {} \;
       - run: sudo chown "$USER" /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -58,6 +58,8 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd paired -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -40 emulator.log; exit 1; }
           adb shell input keyevent 82
+          adb shell wm size 1080x2160
+          adb shell wm density 360
           adb install *.apk
           adb shell am start -W -n io.github.silviuk.lunifier/.MainActivity
           sleep 5
