@@ -14,7 +14,7 @@ import java.util.concurrent.ExecutionException
 @SuppressLint("NewApi", "MissingPermission")
 internal object PairedHid {
     private val callbacks = Executor { it.run() }
-    private const val blocked = "Android hasn’t granted HID access. Check Special app access in Settings. Some devices don’t offer it."
+    private const val blocked = "Android hasn’t granted HID access. Pairing alone doesn’t allow channel changes."
 
     private fun <T> callback(future: CompletableFuture<T>, late: (T)->Unit = {}) =
         object : OutcomeReceiver<T,Exception> {

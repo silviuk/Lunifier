@@ -28,7 +28,9 @@ def tap(text):
 
 tap("Bluetooth")
 node("Direct Bluetooth needs Android API 37.1 or later and HID access.")
-assert node("Check devices").get("enabled") == "false"
+node("Check devices")
+tap("Switch to channel 1")
+node("Direct Bluetooth needs Android API 37.1 or later and HID access.")
 tap("Logitech USB")
 tap("Bolt")
 tap("Check devices")

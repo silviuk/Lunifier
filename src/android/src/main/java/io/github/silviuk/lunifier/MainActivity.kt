@@ -147,9 +147,10 @@ class MainActivity : ComponentActivity() {
                             status="Choose a channel."
                         }
                         if (direct && !modern) Text("Direct Bluetooth needs Android API 37.1 or later and HID access.")
-                        if (!direct)
-                        Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
-                            family=it; save("family",it); status="Check your receiver."
+                        if (!direct) {
+                            Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
+                                family=it; save("family",it); status="Check your receiver."
+                            }
                         }
                         OutlinedButton({receiver(null)},enabled=!busy && (!direct || modern)) { Text("Check devices") }
                         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())

@@ -27,6 +27,8 @@ jobs:
         with:
           name: android-debug
           path: src/android/build/outputs/apk/debug/*.apk
+      - name: Record Android lint results
+        run: cat build/reports/lint-results-debug.txt
       - run: sudo chown "$USER" /dev/kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -37,6 +39,34 @@ jobs:
         with:
           name: Android-themes
           path: android-*.png
+  paired-hid:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-debug
+      - name: Test stock Android 37.2 HID access
+        run: |
+          sudo chown "$USER" /dev/kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-37.2;google_apis;x86_64"
+          "$sdk/sdkmanager" "emulator" "$image"
+          echo no | "$sdk/avdmanager" create avd -n paired -k "$image" --force
+          "$ANDROID_HOME/emulator/emulator" -avd paired -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect > emulator.log 2>&1 &
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done' || { tail -40 emulator.log; exit 1; }
+          adb shell input keyevent 82
+          adb install *.apk
+          adb shell am start -W -n io.github.silviuk.lunifier/.MainActivity
+          sleep 5
+          python3 tests/android-hid.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bluetooth-check
+          path: paired*.png
   apple:
     if: "!contains(github.event.head_commit.message, '[android only]') && !contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
     runs-on: macos-26
