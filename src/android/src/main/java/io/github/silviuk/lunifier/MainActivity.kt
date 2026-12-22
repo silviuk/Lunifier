@@ -81,13 +81,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val scope = rememberCoroutineScope()
+                val modern = android.os.Build.VERSION.SDK_INT >= 37 &&
+                    android.os.Build.VERSION.SDK_INT_FULL >= 3700001
+                var direct by rememberSaveable { mutableStateOf(prefs.getBoolean("direct",modern)) }
                 var family by rememberSaveable { mutableIntStateOf(number("family",2)) }
                 var slot by rememberSaveable { mutableIntStateOf(number("slot",6)) }
                 var home by rememberSaveable { mutableIntStateOf(number("home",3)) }
                 var options by rememberSaveable { mutableStateOf(false) }
                 val names = remember { mutableStateListOf(*(1..3).map { prefs.getString("label$it","") ?: "" }.toTypedArray()) }
                 fun name(i: Int) = names[i-1].trim().ifEmpty { "channel $i" }
-                fun enabled(i: Int) = !busy && Desk.allowed(home,i)
+                fun enabled(i: Int) = !busy && (!direct || modern) && Desk.allowed(home,i)
                 fun ask(i: Int) { if(pending==0 && enabled(i)) pending=i }
                 LaunchedEffect(launchChannel) {
                     if (launchChannel != 0) {
@@ -99,6 +102,20 @@ class MainActivity : ComponentActivity() {
                 SideEffect { shortcut = { ask(it) } }
                 val manager=getSystemService(UsbManager::class.java)
                 fun receiver(channel: Int?) {
+                    if (direct) {
+                        if (!modern) return
+                        busy=true
+                        status="Checking paired devices…"
+                        scope.launch {
+                            try {
+                                report(runInterruptible(Dispatchers.IO) { PairedHid.run(applicationContext,channel) })
+                            } catch (e: CancellationException) { throw e }
+                              catch (_: SecurityException) { report("Android denied access to Bluetooth HID reports.") }
+                              catch (_: Exception) { report("Android HID access unavailable.") }
+                            finally { busy=false }
+                        }
+                        return
+                    }
                     if (manager==null) { report("USB host unavailable."); return }
                     val device=try { Receiver.find(manager,family).singleOrNull() } catch (_: SecurityException) { report("USB access is restricted."); return }
                     if(device==null) { report("Connect one matching Bolt or Unifying receiver over USB."); return }
@@ -124,11 +141,17 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().imePadding().widthIn(max=640.dp).verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Lunifier",style=MaterialTheme.typography.headlineLarge)
-                        Text("Logitech USB · Local switching")
+                        Choices(listOf("Bluetooth","Logitech USB"),if(direct) 0 else 1,!busy) {
+                            direct=it==0
+                            prefs.edit().putBoolean("direct",direct).apply()
+                            status="Choose a channel."
+                        }
+                        if (direct && !modern) Text("Direct Bluetooth needs Android API 37.1 or later and HID access.")
+                        if (!direct)
                         Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
                             family=it; save("family",it); status="Check your receiver."
                         }
-                        OutlinedButton({receiver(null)},enabled=!busy) { Text("Check devices") }
+                        OutlinedButton({receiver(null)},enabled=!busy && (!direct || modern)) { Text("Check devices") }
                         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(status,
                             modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
@@ -145,8 +168,10 @@ class MainActivity : ComponentActivity() {
                         Text("Use the channel button on your device to return.",style=MaterialTheme.typography.bodyMedium)
                         Text("This device")
                         Choices(listOf("Unset","1","2","3"),home,!busy) { home=it;save("home",it) }
-                        Text("Receiver slot")
-                        Choices(listOf("All","1","2","3","4","5","6"),slot,!busy) { slot=it;save("slot",it);status="Check your receiver." }
+                        if (!direct) {
+                            Text("Receiver slot")
+                            Choices(listOf("All","1","2","3","4","5","6"),slot,!busy) { slot=it;save("slot",it);status="Check your receiver." }
+                        }
                         HorizontalDivider()
                         Text("Appearance")
                         Choices(listOf("System","Light","Dark"),theme,true) { theme=it; save("theme",it) }
@@ -169,12 +194,12 @@ class MainActivity : ComponentActivity() {
                                 TextButton({history.clear()},enabled=history.isNotEmpty()) { Text("Clear") }
                             }
                             history.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
-                            Text("Lunifier 3 · Preview 5")
+                            Text("Lunifier 3 · Preview 6")
                             TextButton({try {startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/silviuk/Lunifier")))} catch (_: android.content.ActivityNotFoundException) { report("Open github.com/silviuk/Lunifier in a browser.") }}) { Text("GitHub and support") }
                         }
                     }
                     if (pending!=0) AlertDialog(onDismissRequest={pending=0},title={Text("Switch to "+name(pending)+"?")},
-                        text={Text("Channel $pending · "+(if(slot==0) "all verified slots" else "slot $slot")+". Use the physical buttons to return.")},
+                        text={Text("Channel $pending · "+(if(direct) "all verified Bluetooth devices" else if(slot==0) "all verified slots" else "slot $slot")+". Use the physical buttons to return.")},
                         dismissButton={TextButton({pending=0}) {Text("Cancel")}},
                         confirmButton={Button(onClick={
                             val channel=pending

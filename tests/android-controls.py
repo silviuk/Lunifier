@@ -26,7 +26,10 @@ def tap(text):
     time.sleep(.6)
 
 
-node("Logitech USB · Local switching")
+tap("Bluetooth")
+node("Direct Bluetooth needs Android API 37.1 or later and HID access.")
+assert node("Check devices").get("enabled") == "false"
+tap("Logitech USB")
 tap("Bolt")
 tap("Check devices")
 node("Connect one matching Bolt or Unifying receiver over USB.")
