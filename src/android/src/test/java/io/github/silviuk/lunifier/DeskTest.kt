@@ -23,18 +23,8 @@ class DeskTest {
             assertFalse(Receiver.accepts(0x046d,pid,3))
         }
         for (home in 1..3) for (target in 1..3) {
-            assertEquals(home != target, Desk.allowed(true,home,target,""))
-            assertTrue(Desk.allowed(false,home,target,"10.0.0.1"))
-            assertFalse(Desk.allowed(false,home,target,"example.org"))
+            assertEquals(home != target, Desk.allowed(home,target))
         }
-        assertFalse(Desk.allowed(true,1,4,""))
-    }
-    @Test fun packet() {
-        for (i in 1..3) assertArrayEquals(byteArrayOf(-86,-69,3,1,i.toByte(),-18), Desk.command(i))
-        assertThrows(IllegalArgumentException::class.java) { Desk.command(4) }
-    }
-    @Test fun localOnly() {
-        for (ip in listOf("1.2.3.4","127.0.0.1","10.0.0.255","localhost","172.32.0.1","192.168.3.4:5")) assertNull(Desk.address(ip))
-        assertNotNull(Desk.address("192.168.0.42"))
+        assertFalse(Desk.allowed(1,4))
     }
 }

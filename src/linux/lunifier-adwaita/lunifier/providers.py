@@ -1,6 +1,4 @@
 """Opt-in desktop providers. No network discovery or guessed feature writes."""
-import ipaddress
-import socket
 import fcntl
 import os
 import select
@@ -10,37 +8,9 @@ from pathlib import Path
 from .hidpp import HIDPPMaster, TransportType, LOGITECH_VID, PIDS_BOLT, PIDS_UNIFYING, PIDS_LIGHTSPEED
 
 
-def private_ip(value):
-    try:
-        addr = ipaddress.IPv4Address(value)
-    except ValueError:
-        return False
-    return (str(addr) == value and addr.packed[-1] not in (0, 255)
-            and any(addr in ipaddress.ip_network(net) for net in
-                    ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
-
-
-def packet(channel):
+def validate_channel(channel):
     if type(channel) is not int or channel not in (1, 2, 3):
         raise ValueError("Choose channel 1, 2 or 3.")
-    return bytes((0xaa, 0xbb, 3, 1, channel, 0xee))
-
-
-class Tesmart:
-    def __init__(self, address):
-        self.address = address
-
-    def discover(self):
-        return ("Address valid. Requests use TCP 5000." if private_ip(self.address)
-                else "Enter a private IPv4 address.")
-
-    def send(self, channel):
-        data = packet(channel)
-        if not private_ip(self.address):
-            raise ValueError("Enter a private IPv4 address.")
-        with socket.create_connection((self.address, 5000), timeout=3) as sock:
-            sock.sendall(data)
-        return f"Sent request for channel {channel}."
 
 
 class Huawei:
@@ -101,7 +71,7 @@ class Logitech:
                          for d in self.devices()) or "No devices found. Check pairing or reconnect your receiver."
 
     def send(self, channel):
-        packet(channel)
+        validate_channel(channel)
         self.all_sent = False
         success = True
         results = []
@@ -130,7 +100,7 @@ class Logitech:
 
 class Solaar(Logitech):
     def send(self, channel):
-        packet(channel)
+        validate_channel(channel)
         self.all_sent = False
         devices = self.devices()
         names = [(d.solaar_name or d.name).strip().casefold() for d in devices]
@@ -149,5 +119,5 @@ class Solaar(Logitech):
 def providers():
     engine = HIDPPMaster()
     return [Logitech(engine), Logitech(engine, TransportType.BOLT),
-            Logitech(engine, TransportType.UNIFYING), Huawei(), None, None,
+            Logitech(engine, TransportType.UNIFYING), Huawei(),
             Logitech(engine, TransportType.BLUETOOTH), Logitech(engine, "usb"), Solaar(engine)]

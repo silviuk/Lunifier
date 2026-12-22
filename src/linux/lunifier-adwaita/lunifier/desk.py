@@ -8,9 +8,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib
-from .providers import providers, Tesmart, private_ip
+from .providers import providers
 from .edge_detector import ScreenEdgeDetector
-from .display_input import DisplayInput
 from .bt_link import get_local_bluetooth_mac
 from .paired import PairedLink, entry, valid_peer, safe_text
 from .clipboard import ClipboardManager, CursorManager
@@ -47,7 +46,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         page = tab("desk", "Desk", "computer-symbolic")
         self.set_content(toolbar)
         group = Adw.PreferencesGroup(title="Your desk",
-            description="Pair each computer to its own channel. Use the physical button to return.")
+            description="Choose the channel your mouse or keyboard uses here. Switching works offline.")
         page.add(group)
         self.rows = []
         for n in range(1, 4):
@@ -76,11 +75,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
 
         hardware = Adw.PreferencesGroup(title="Devices")
         page.add(hardware)
+        # Migrate the original connection IDs. Never resume a removed mode.
+        old = cfg.get("Connection",0)
+        if type(old) is not int or old not in (0,1,2,3,6,7,8):
+            cfg["resume"] = False
+            old = 0
+        cfg["Connection"] = old-2 if old>=6 else old
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
-                                    "Unifying", "Huawei WYN · discovery only", "TESmart 8×1", "Monitor input · ddcutil display 1", "Bluetooth only", "USB receivers only", "Solaar"])
-        self.ip = Adw.EntryRow(title="KVM address · unencrypted TCP 5000")
-        self.ip.set_text(str(cfg.get("ip", "")))
-        hardware.add(self.ip)
+                                    "Unifying", "Huawei WYN · discovery only", "Bluetooth only", "USB receivers only", "Solaar"])
         scan = Gtk.Button(label="Check devices", valign=Gtk.Align.CENTER)
         scan.connect("clicked", lambda *_: self.run(self.backend().discover))
         hardware.set_header_suffix(scan)
@@ -102,8 +104,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
         self.tray = LunifierTray(self.present, self.close)
-        handoff = Adw.PreferencesGroup(title="Bluetooth handoff",
-            description="Pair in Bluetooth settings first. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
+        handoff = Adw.PreferencesGroup(title="Optional Bluetooth sync",
+            description="Switching works without sync. For pointer position or text, pair in Bluetooth settings. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
         self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
         if not self.no_sync:
             tab("link", "Bluetooth", "bluetooth-symbolic").add(handoff)
@@ -117,9 +119,6 @@ class Desk(Adw.ApplicationWindow, Advanced):
             threading.Thread(target=lookup, daemon=True).start()
         local.connect("activated", show_address)
         handoff.add(local)
-        if not self.no_sync:
-            from .nearby import add_discovery
-            add_discovery(self, handoff)
         handoff.add(self.address)
         self.remote = combo(handoff, "Other computer", channels)
         if "Other computer" not in cfg:
@@ -148,7 +147,6 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
         for c in self.settings:
             c.connect("notify::selected", self.update)
-        self.ip.connect("changed", self.update)
         self.enabled.connect("notify::active", self.update)
         if self.maps:
             self.draw_layout()
@@ -193,7 +191,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
     def refresh_link(self, x11, mode, here):
         mac = self.address.get_text()
         other = self.remote.get_selected() + 1
-        valid = not self.no_sync and x11 and mode in (0,1,2,6,7,8) and valid_peer(mac) and here != other
+        valid = not self.no_sync and x11 and mode in (0,1,2,4,5,6) and valid_peer(mac) and here != other
         self.link.set_sensitive(valid)
         if not valid:
             self.link.set_active(False)
@@ -243,27 +241,29 @@ class Desk(Adw.ApplicationWindow, Advanced):
         peer = self.peer
         other = self.remote.get_selected() + 1
         sharing = self.share
+        position = self.align.get_active() and edge != "manual"
         def read():
             if sharing and self.share and self.peer is peer:
                 return safe_text(ClipboardManager.get_text())
+        def sync():
+            try:
+                if self.peer is peer and peer.is_connected:
+                    peer.confirm_switch(channel, edge if position else "manual", ratio if position else 0.5, read)
+            except Exception:
+                pass  # A disconnected peer cannot invalidate a successful local switch.
         def send():
             result = backend.send(channel)
-            if (peer and self.peer is peer and peer.is_connected and channel == other
+            if ((position or sharing) and peer and self.peer is peer and channel == other
                     and getattr(backend, "all_sent", False)):
-                peer.confirm_switch(channel, edge, ratio, read)
+                threading.Thread(target=sync, daemon=True).start()
             return result
         self.run(send, backend if edge != "manual" and self.repeat.get_active() else None)
 
     def backend(self):
-        i = self.provider.get_selected()
-        if i == 5:
-            return DisplayInput()
-        return Tesmart(self.ip.get_text()) if i == 4 else self.backends[i]
+        return self.backends[self.provider.get_selected()]
 
     def close_desk(self, *_):
         self.closed = True
-        if getattr(self,"broadcast",None):
-            self.broadcast.stop()
         self.tray.close()
         self.shutdown_advanced()
         self.disconnect_peer()
@@ -281,20 +281,16 @@ class Desk(Adw.ApplicationWindow, Advanced):
         mode = self.provider.get_selected()
         here = self.home.get_selected() + 1
         self.provider.set_sensitive(not self.busy)
-        self.ip.set_sensitive(not self.busy)
-        self.ip.set_visible(mode == 4)
         for n, row in enumerate(self.rows, 1):
-            row.set_title(DisplayInput.names[n-1] if mode == 5 else f"Channel {n}")
-            row.set_subtitle("This computer" if n == here and mode not in (4,5) else "Switch")
-            row.set_sensitive((n != here or mode in (4,5)) and mode != 3 and not self.busy and
-                              (mode != 4 or private_ip(self.ip.get_text())))
+            row.set_subtitle("This computer" if n == here else "Switch")
+            row.set_sensitive(n != here and mode != 3 and not self.busy)
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
         cfg = {c.get_title(): c.get_selected() for c in self.settings}
+        cfg["Connection"] = mode+2 if mode>=4 else mode
         layouts = self.capture_layout(cfg)
         cfg["peer"] = self.address.get_text()
-        cfg["ip"] = self.ip.get_text()
         try:
             PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             PATH.write_text(json.dumps(cfg))
@@ -306,7 +302,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.keys.set_sensitive(x11)
         self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
         self.preview.set_sensitive(x11)
-        allowed = bool(targets) and mode in (0,1,2,6,7,8) and here not in targets and x11
+        allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and x11
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
@@ -340,9 +336,6 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.enabled.set_active(False)
         dialog = Adw.AlertDialog(heading=f"Switch to channel {channel}?",
                                  body="Use the physical channel button to return if needed.")
-        if self.provider.get_selected() == 5:
-            dialog.set_heading(f"Switch display 1 to {DisplayInput.names[channel-1]}?")
-            dialog.set_body("This can blank the screen. Use the monitor buttons to return. USB devices may stay on this computer.")
         dialog.add_response("cancel", "Cancel")
         dialog.add_response("send", "Switch")
         dialog.set_close_response("cancel")

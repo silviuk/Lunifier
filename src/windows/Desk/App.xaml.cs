@@ -50,8 +50,7 @@ sealed partial class PanelView
     StackPanel body = null!;
     readonly StackPanel sections = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
     readonly TextBlock status = Label("Choose a connection and find your devices.");
-    readonly TextBox ip = new() { Header="KVM address · unencrypted TCP 5000", PlaceholderText="192.168.1.10" };
-    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "TESmart 8×1","Monitor input · primary display (DDC/CI)","Bluetooth only","USB receivers only"]);
+    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=50, Maximum=1500, StepFrequency=25,Value=350 };
@@ -67,18 +66,13 @@ sealed partial class PanelView
     public async Task Check() {
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
-        if(!DisplayInput.Supports("vcp(60(0f 11 12))",2) || DisplayInput.Supports("vcp(60(0f 11))",3) || DisplayInput.Supports("160(11)",2)) throw new Exception();
         for(int i=0;i<provider.Items.Count;i++) {
             provider.SelectedIndex=i;
-            var saved=new Prefs(0,0,350,new(),"",provider.SelectedIndex);
+            var saved=new Prefs(0,0,350,new(),ProviderId(provider.SelectedIndex));
             var prefs=JsonSerializer.Deserialize<Prefs>(JsonSerializer.Serialize(saved))!;
             if(SavedProvider(prefs.Provider)!=i)throw new Exception("Connection changed on reload");
         }
         provider.SelectedIndex=0;
-        var sample=Convert.FromHexString("4C554E4901051023456789AB00000000");
-        if(ParseBeacon(sample)?.mac!="10:23:45:67:89:AB")throw new Exception("Discovery");
-        sample[5]=31;
-        if(ParseBeacon(sample)!=null)throw new Exception("Invalid beacon");
         var imported=new AppConfig { MyChannel=2,HoldDelayMs=225,KnockEnabled=true,BorderActiveZonePct=80 };
         imported.SetMonitorConfig("0",true,new() {["right"]=3});
         imported.SetMonitorConfig("1",false,new() {["left"]=1});
@@ -101,25 +95,16 @@ sealed partial class PanelView
             home.SelectedIndex=i;
             await Task.Delay(50);
             if(channels.Where((b,j)=>b.IsEnabled!=(j!=i)).Any()) throw new Exception();
-            if(!Tesmart.Packet(i+1).SequenceEqual(new byte[]{170,187,3,1,(byte)(i+1),238})) throw new Exception();
         }
         provider.SelectedIndex=3;
         if(channels.Any(b=>b.IsEnabled)) throw new Exception();
+        if(SavedProvider(6)!=4 || SavedProvider(7)!=5 || SavedProvider(4)!=0 || SavedProvider(5)!=0)
+            throw new Exception("Connection migration");
         provider.SelectedIndex=4;
-        foreach(var address in new[]{"8.8.8.8","127.0.0.1","localhost","172.32.0.1","10.0.0.255","10.0.0.0"}) {
-            ip.Text=address;
-            await Task.Delay(50);
-            if(channels.Any(b=>b.IsEnabled)) throw new Exception();
-        }
-        ip.Text="192.168.1.1";
-        await Task.Delay(50);
-        if(!channels.All(b=>b.IsEnabled) || enabled.IsOn) throw new Exception();
-        provider.SelectedIndex=5;
-        await Task.Delay(50);
-        if(!channels.All(b=>b.IsEnabled) || enabled.IsEnabled || (string)channels[1].Content!="HDMI 1")throw new Exception();
+        if(!IsLogitech || channels[home.SelectedIndex].IsEnabled || peer!=null)throw new Exception("Offline mode");
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,string Address,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=false);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=false);
 
     static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
@@ -147,7 +132,7 @@ sealed partial class PanelView
         Root.Content=sections;
         body=sections;
         Heading("Your desk",32);
-        body.Children.Add(Label("Pair each computer to its own channel. Switching can move your keyboard and mouse away from this screen."));
+        body.Children.Add(Label("Choose the channel your mouse or keyboard uses on this computer. Switching works offline."));
         var grid=new Grid {ColumnSpacing=12};
         for(int i=1;i<=3;i++) {
             int channel=i;
@@ -163,7 +148,6 @@ sealed partial class PanelView
         AutomationProperties.SetLiveSetting(status,Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         Heading("Devices",21);
         body.Children.Add(provider);
-        body.Children.Add(ip);
         var scan=new Button {Content="Check devices"};
         scan.Click+=async (_,_)=>{ enabled.IsOn=false; await Run(()=>Backend().Discover()); };
         body.Children.Add(scan);
@@ -197,30 +181,31 @@ sealed partial class PanelView
             if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
-                delay.Value=Math.Clamp(p.Delay,50,1500);ip.Text=p.Address??"";
+                delay.Value=Math.Clamp(p.Delay,50,1500);
                 provider.SelectedIndex=SavedProvider(p.Provider);
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
                 if(p.Layout!=null)Restore(p.Layout,false);
-                resume.IsOn=p.Resume;
+                resume.IsOn=p.Resume && p.Provider==ProviderId(provider.SelectedIndex);
                 repeat.IsOn=p.Repeat;
             }
         } catch {status.Text="Couldn’t load the preview settings.";}
         foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
         theme.SelectionChanged+=(_,_)=>Save();
-        ip.TextChanged+=(_,_)=>Update();
         delay.ValueChanged+=(_,_)=>Update();
         enabled.Toggled+=(_,_)=>{if(!enabled.IsOn)parked=null;Update();};
         repeat.Toggled+=(_,_)=>{if(!repeat.IsOn)enabled.IsOn=false;Update();};
         Listen();
         Update();
     }
-    int SavedProvider(int value) => value>=0 && value<provider.Items.Count ? value : 0;
-    bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 6 or 7;
+    // Persist the original IDs so older settings cannot change receiver filters.
+    static int ProviderId(int index)=>index>=4 ? index+2 : index;
+    static int SavedProvider(int value)=>value switch { 6=>4,7=>5,>=0 and <=3=>value,_=>0 };
+    bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 4 or 5;
     static bool NoSync=>Environment.GetEnvironmentVariable("LUNIFIER_NO_BTSYNC")=="1" || Environment.GetCommandLineArgs().Any(a=>a.ToLowerInvariant() is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
     IProvider Backend() => provider.SelectedIndex switch {
-        6=>new Logitech(engine,TransportType.Bluetooth),7=>new Logitech(engine,TransportType.Unifying,true),
+        4=>new Logitech(engine,TransportType.Bluetooth),5=>new Logitech(engine,TransportType.Unifying,true),
         1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),
-        3=>new Huawei(),4=>new Tesmart(ip.Text),5=>new DisplayInput(),_=>new Logitech(engine,null)
+        3=>new Huawei(),_=>new Logitech(engine,null)
     };
     void Save() {
         if(loading)return;
@@ -229,7 +214,7 @@ sealed partial class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ip.Text,provider.SelectedIndex,address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn)));
         } catch {status.Text="Couldn’t save your layout.";}
     }
     public void Stop() { detector?.Stop(); detector=null; }
@@ -241,13 +226,11 @@ sealed partial class PanelView
         AppLogger.SetLogLevel(level.SelectedIndex switch {1=>"debug",2=>"none",_=>"normal"});
         Save();
         RefreshLink();
-        provider.IsEnabled=ip.IsEnabled=!busy;
-        bool kvm=provider.SelectedIndex==4;
-        ip.Visibility=kvm?Visibility.Visible:Visibility.Collapsed;
+        provider.IsEnabled=!busy;
         for(int i=0;i<3;i++) {
             bool here=i==home.SelectedIndex && IsLogitech;
-            channels[i].Content=provider.SelectedIndex==5 ? DisplayInput.Names[i] : here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
-            channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3 && (!kvm || Tesmart.Valid(ip.Text));
+            channels[i].Content=here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
+            channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3;
         }
         var config=Snapshot();
         var active=monitors.Select(m=>config.GetMonitorConfig(m.Id)).Where(m=>m.Enabled)
@@ -281,21 +264,26 @@ sealed partial class PanelView
         if(manual || !repeat.IsOn)enabled.IsOn=false;
         var backend=Backend();
         if(manual) {
-            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=backend is DisplayInput ? $"Switch primary display to {DisplayInput.Names[channel-1]}?" : $"Switch to channel {channel}?",
-                Content=backend is DisplayInput ? "This can blank the screen. Use the monitor buttons to return. USB devices may stay on this computer." : "Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
+            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",
+                Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
             prompt=true;
             try { if(await ask.ShowAsync()!=ContentDialogResult.Primary)return; }
             finally {prompt=false;}
         }
         var link=peer;
         bool sharing=share;
+        bool position=align.IsOn && edge!="manual";
         bool success=false;
         await Run(async ()=>{
             var result=await backend.Send(channel);
             success=backend is Logitech {AllSent:true};
-            if(!closed && link!=null && link==peer && backend is Logitech {AllSent:true} &&
+            if((sharing || position) && !closed && link!=null && link==peer && success &&
                 remote.SelectedIndex+1==channel && link.IsConnected)
-                await Task.Run(()=>link.ConfirmSwitch(channel,edge,ratio,()=>sharing ? ReadText(link) : null));
+                _ = Task.Run(()=>{
+                    try {
+                        if(link==peer)link.ConfirmSwitch(channel,position ? edge : "manual",position ? ratio : 0.5,()=>sharing ? ReadText(link) : null);
+                    } catch { /* Optional sync never changes the local result. */ }
+                });
             return result;
         });
         if(!success && !closed)enabled.IsOn=false;

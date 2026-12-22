@@ -2,25 +2,8 @@ import Foundation
 import CoreGraphics
 
 enum Desk {
-    static func address(_ input: String) -> String? {
-        let octets = input.split(separator: ".", omittingEmptySubsequences: false)
-        let bytes = octets.compactMap { UInt8($0) }
-        guard bytes.count == 4, bytes.map({String($0)}).joined(separator: ".") == input,
-              bytes[3] > 0, bytes[3] < 255,
-              bytes[0] == 10 || (bytes[0] == 192 && bytes[1] == 168) ||
-              (bytes[0] == 172 && (16...31).contains(bytes[1])) else { return nil }
-        return input
-    }
-    static func command(_ channel: Int) -> Data? {
-        guard (1...3).contains(channel) else { return nil }
-        return Data([0xaa,0xbb,3,1,UInt8(channel),0xee])
-    }
-}
-
-
-extension Desk {
-    static func allowed(_ channel: Int, home: Int, receiver: Bool, ip: String) -> Bool {
-        (1...3).contains(channel) && (receiver ? channel != home : address(ip) != nil)
+    static func allowed(_ channel:Int, home:Int) -> Bool {
+        (1...3).contains(channel) && channel != home
     }
     static func slots(_ mask: Int32) -> [Int] {
         guard (1...63).contains(mask) else { return [] }
@@ -33,7 +16,7 @@ struct Layout: Codable {
     var channels = [0,0,0,0]
     func target(_ edge: Int, home: Int) -> Int? {
         guard enabled, channels.indices.contains(edge), (1...3).contains(home),
-              Desk.allowed(channels[edge],home:home,receiver:true,ip:"") else { return nil }
+              Desk.allowed(channels[edge],home:home) else { return nil }
         return channels[edge]
     }
 }

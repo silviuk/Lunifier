@@ -14,7 +14,7 @@ sealed partial class PanelView {
     volatile bool share;
     readonly TextBox address = new() { Header="Other computer’s Bluetooth address", PlaceholderText="10:23:45:67:89:AB", MaxLength=17 };
     readonly ComboBox remote = Choice("Other computer",["Channel 1","Channel 2","Channel 3"]);
-    readonly ToggleSwitch linkToggle = new() { Header="Connect over Bluetooth" };
+    readonly ToggleSwitch linkToggle = new() { Header="Sync pointer or text" };
     readonly ToggleSwitch copy = new() { Header="Share plain text after switching" };
     readonly TextBlock connection = Label("");
     static bool ValidPeer(string mac) => Regex.IsMatch(mac,@"\A(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\z")
@@ -44,10 +44,9 @@ sealed partial class PanelView {
     }
 
     void AddLink() {
-        Heading("Bluetooth handoff",21);
-        body.Children.Add(Label("Pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
+        Heading("Optional Bluetooth sync",21);
+        body.Children.Add(Label("Switching works without sync. For pointer position or text, pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
         remote.SelectedIndex=1;
-        AddDiscovery();
         body.Children.Add(address);
         body.Children.Add(remote);
         body.Children.Add(port);
@@ -81,7 +80,6 @@ sealed partial class PanelView {
     }
     public void Close() {
         closed=true;
-        StopBroadcast();StopScan();
         AppLogger.LogReceived-=Log;
         Stop();
         Disconnect();
@@ -94,8 +92,6 @@ sealed partial class PanelView {
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
         address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
         port.IsEnabled=host.IsEnabled=!active;
-        find.IsEnabled=!active && watcher==null;
-        results.IsHitTestVisible=!active;
         copy.IsEnabled=active;
         if(!active) {
             Disconnect();

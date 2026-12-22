@@ -178,7 +178,7 @@ class Advanced:
         group.add(Gtk.ScrolledWindow(child=self.logs,min_content_height=180))
         action(group,"Copy logs",lambda:self.get_clipboard().set("\n".join(self.lines)))
         action(group,"Clear view",self.clear_logs)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 3",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 5",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

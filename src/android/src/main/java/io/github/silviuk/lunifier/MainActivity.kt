@@ -17,30 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
-import java.net.*
 
 object Desk {
-    fun allowed(usb: Boolean, home: Int, channel: Int, ip: String) =
-        channel in 1..3 && if (usb) channel != home else address(ip) != null
-    fun address(text: String): ByteArray? {
-        if (text.length !in 7..15) return null
-        val a = text.split(".").mapNotNull { it.toIntOrNull() }
-        if (a.size != 4 || a.joinToString(".") != text || a.any { it !in 0..255 } || a.last() !in 1..254) return null
-        if (!(a[0]==10 || a[0]==172 && a[1] in 16..31 || a[0]==192 && a[1]==168)) return null
-        return ByteArray(4) { a[it].toByte() }
-    }
-    fun command(channel: Int): ByteArray {
-        require(channel in 1..3)
-        return byteArrayOf(0xaa.toByte(),0xbb.toByte(),3,1,channel.toByte(),0xee.toByte())
-    }
-    fun send(ip: String, channel: Int) {
-        val packet = command(channel)
-        val host = InetAddress.getByAddress(requireNotNull(address(ip)))
-        Socket().use {
-            it.connect(InetSocketAddress(host,5000),3000)
-            it.getOutputStream().write(packet)
-        }
-    }
+    fun allowed(home: Int, channel: Int) = channel in 1..3 && channel != home
 }
 
 class MainActivity : ComponentActivity() {
@@ -79,6 +58,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: IllegalStateException) { /* User profile is locked. */ }
           catch (_: SecurityException) { /* Managed profile. */ }
         val prefs = getPreferences(MODE_PRIVATE)
+        prefs.edit().remove("ip").remove("usb").apply()
         setContent {
             fun number(key: String, max: Int) = prefs.getInt(key,0).coerceIn(0,max)
             fun save(key: String, value: Int) = prefs.edit().putInt(key,value).apply()
@@ -88,7 +68,6 @@ class MainActivity : ComponentActivity() {
                 if (dark) dynamicDarkColorScheme(LocalContext.current) else dynamicLightColorScheme(LocalContext.current)
             } else if (dark) darkColorScheme() else lightColorScheme()
             MaterialTheme(colorScheme=colors) {
-                var ip by rememberSaveable { mutableStateOf(prefs.getString("ip","") ?: "") }
                 var pending by remember { mutableIntStateOf(0) }
                 var busy by remember { mutableStateOf(false) }
                 var status by remember { mutableStateOf("Choose a channel.") }
@@ -102,14 +81,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 val scope = rememberCoroutineScope()
-                var usb by rememberSaveable { mutableStateOf(prefs.getBoolean("usb",false)) }
                 var family by rememberSaveable { mutableIntStateOf(number("family",2)) }
                 var slot by rememberSaveable { mutableIntStateOf(number("slot",6)) }
                 var home by rememberSaveable { mutableIntStateOf(number("home",3)) }
                 var options by rememberSaveable { mutableStateOf(false) }
                 val names = remember { mutableStateListOf(*(1..3).map { prefs.getString("label$it","") ?: "" }.toTypedArray()) }
                 fun name(i: Int) = names[i-1].trim().ifEmpty { "channel $i" }
-                fun enabled(i: Int) = !busy && Desk.allowed(usb,home,i,ip)
+                fun enabled(i: Int) = !busy && Desk.allowed(home,i)
                 fun ask(i: Int) { if(pending==0 && enabled(i)) pending=i }
                 LaunchedEffect(launchChannel) {
                     if (launchChannel != 0) {
@@ -146,42 +124,29 @@ class MainActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().imePadding().widthIn(max=640.dp).verticalScroll(rememberScrollState()).padding(20.dp),
                         verticalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text("Lunifier",style=MaterialTheme.typography.headlineLarge)
-                        Choices(listOf("TESmart","Logitech USB"),if(usb) 1 else 0,!busy) {
-                            usb=it==1
-                            prefs.edit().putBoolean("usb",usb).apply()
-                            status="Choose a channel."
+                        Text("Logitech USB · Local switching")
+                        Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
+                            family=it; save("family",it); status="Check your receiver."
                         }
-                        if(usb) {
-                            Choices(listOf("Any receiver","Bolt","Unifying"),family,!busy) {
-                                family=it; save("family",it); status="Check your receiver."
-                            }
-                            OutlinedButton({receiver(null)},enabled=!busy) { Text("Check devices") }
-                        } else {
-                            OutlinedTextField(ip,{ ip=it; status="Choose a channel."; prefs.edit().putString("ip",ip).apply() },
-                                label={Text("KVM address")},placeholder={Text("192.168.1.10")},
-                                enabled=!busy,singleLine=true,isError=ip.isNotEmpty() && Desk.address(ip)==null,modifier=Modifier.fillMaxWidth())
-                        }
+                        OutlinedButton({receiver(null)},enabled=!busy) { Text("Check devices") }
                         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(if(!usb && Desk.address(ip)==null) "Enter a private IPv4 address." else status,
+                        Text(status,
                             modifier=Modifier.semantics { liveRegion=LiveRegionMode.Polite })
                         for (i in 1..3) {
                             FilledTonalButton(onClick={ask(i)},enabled=enabled(i),
                                 modifier=Modifier.fillMaxWidth().heightIn(min=52.dp)) {
                                 Text(when {
-                                    usb && home==i -> "This device · "+name(i)
+                                    home==i -> "This device · "+name(i)
                                     names[i-1].isBlank() -> "Switch to channel $i"
                                     else -> "$i  ·  "+name(i)
                                 })
                             }
                         }
-                        Text(if(usb) "Use the physical channel button to return." else "TESmart 8×1 · TCP 5000 · Unencrypted. Use a trusted network.",
-                            style=MaterialTheme.typography.bodyMedium)
-                        if(usb) {
-                            Text("This device")
-                            Choices(listOf("Unset","1","2","3"),home,!busy) { home=it;save("home",it) }
-                            Text("Receiver slot")
-                            Choices(listOf("All","1","2","3","4","5","6"),slot,!busy) { slot=it;save("slot",it);status="Check your receiver." }
-                        }
+                        Text("Use the channel button on your device to return.",style=MaterialTheme.typography.bodyMedium)
+                        Text("This device")
+                        Choices(listOf("Unset","1","2","3"),home,!busy) { home=it;save("home",it) }
+                        Text("Receiver slot")
+                        Choices(listOf("All","1","2","3","4","5","6"),slot,!busy) { slot=it;save("slot",it);status="Check your receiver." }
                         HorizontalDivider()
                         Text("Appearance")
                         Choices(listOf("System","Light","Dark"),theme,true) { theme=it; save("theme",it) }
@@ -204,28 +169,18 @@ class MainActivity : ComponentActivity() {
                                 TextButton({history.clear()},enabled=history.isNotEmpty()) { Text("Clear") }
                             }
                             history.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
-                            Text("Lunifier 3 · Preview 4")
+                            Text("Lunifier 3 · Preview 5")
                             TextButton({try {startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/silviuk/Lunifier")))} catch (_: android.content.ActivityNotFoundException) { report("Open github.com/silviuk/Lunifier in a browser.") }}) { Text("GitHub and support") }
                         }
                     }
                     if (pending!=0) AlertDialog(onDismissRequest={pending=0},title={Text("Switch to "+name(pending)+"?")},
-                        text={Text(if(usb) "Channel $pending · "+(if(slot==0) "all verified slots" else "slot $slot")+". Use the physical buttons to return." else "Send channel $pending to $ip?")},
+                        text={Text("Channel $pending · "+(if(slot==0) "all verified slots" else "slot $slot")+". Use the physical buttons to return.")},
                         dismissButton={TextButton({pending=0}) {Text("Cancel")}},
                         confirmButton={Button(onClick={
                             val channel=pending
                             pending=0
                             if(!enabled(channel)) return@Button
-                            if(usb) { receiver(channel); return@Button }
-                            busy=true
-                            status="Connecting…"
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.IO) { Desk.send(ip,channel) }
-                                    report("Sent request for channel $channel.")
-                                } catch (_: java.io.IOException) { report("Couldn’t connect. Check Wi-Fi and the KVM address.") }
-                                catch (_: SecurityException) { report("Allow local network access and try again.") }
-                                finally { busy=false }
-                            }
+                            receiver(channel)
                         }) { Text("Switch") }})
                 }
             }

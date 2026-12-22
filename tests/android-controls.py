@@ -26,7 +26,7 @@ def tap(text):
     time.sleep(.6)
 
 
-tap("Logitech USB")
+node("Logitech USB · Local switching")
 tap("Bolt")
 tap("Check devices")
 node("Connect one matching Bolt or Unifying receiver over USB.")

@@ -1,18 +1,6 @@
 import Foundation
 import CoreGraphics
 
-for ip in ["10.0.0.1", "172.16.0.1", "172.31.9.9", "192.168.10.254"] {
-    precondition(Desk.address(ip) == ip)
-}
-for ip in ["", "8.8.8.8", "localhost", "::1", "127.0.0.1", "10.0.0.255", "10.0.0.0", "10.00.0.1", "172.32.0.1", "10.0.0.1:5000"] {
-    precondition(Desk.address(ip) == nil)
-}
-for channel in 1...3 {
-    precondition(Desk.command(channel) == Data([170,187,3,1,UInt8(channel),238]))
-}
-precondition(Desk.command(0) == nil && Desk.command(4) == nil)
-print("Apple packet and address checks passed")
-
 precondition(Desk.slots(33)==[1,6] && Desk.slots(-1).isEmpty)
 let frame = CGRect(x:-100,y:0,width:100,height:100)
 for (i,p) in [CGPoint(x:-100,y:50),CGPoint(x:-1,y:50),CGPoint(x:-50,y:99),CGPoint(x:-50,y:0)].enumerated() {
@@ -37,8 +25,7 @@ print("Display, guard and slot checks passed")
 
 for home in 1...3 {
     for i in 1...3 {
-        precondition(Desk.allowed(i,home:home,receiver:true,ip:"") == (home != i))
-        precondition(Desk.allowed(i,home:home,receiver:false,ip:"10.1.1.1"))
+        precondition(Desk.allowed(i,home:home) == (home != i))
     }
 }
 for value in 1...63 {

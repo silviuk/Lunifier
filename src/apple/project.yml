@@ -5,9 +5,8 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: 3.0.0
-    CURRENT_PROJECT_VERSION: 4
+    CURRENT_PROJECT_VERSION: 5
     GENERATE_INFOPLIST_FILE: YES
-    INFOPLIST_KEY_NSLocalNetworkUsageDescription: Send channel changes to the KVM address you choose.
     PRODUCT_BUNDLE_IDENTIFIER: io.github.silviuk.Lunifier
 targets:
   LunifierMac:
@@ -22,21 +21,3 @@ targets:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Receiver.h
         INFOPLIST_KEY_NSInputMonitoringUsageDescription: Verify paired Logitech receiver slots before changing channels.
-    info:
-      path: Mac-Info.plist
-      properties:
-        NSUserActivityTypes: [io.github.silviuk.Lunifier.switch]
-  Lunifier:
-    type: application
-    platform: iOS
-    deploymentTarget: "17.0"
-    info:
-      path: Phone-Info.plist
-      properties:
-        NSUserActivityTypes: [io.github.silviuk.Lunifier.switch]
-    sources: [Desk.swift, Lunifier.swift]
-    settings:
-      base:
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
-        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        TARGETED_DEVICE_FAMILY: "1,2"

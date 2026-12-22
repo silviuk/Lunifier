@@ -2,6 +2,10 @@
 set -eu
 adb install src/android/build/outputs/apk/debug/*.apk
 app=io.github.silviuk.lunifier
+if adb shell dumpsys package "$app" | grep -q 'android.permission.INTERNET'; then
+    echo "Unexpected network permission"
+    exit 1
+fi
 for mode in yes no; do
     adb shell cmd uimode night "$mode"
     adb shell am start -S -W -n "$app/.MainActivity"

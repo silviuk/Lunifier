@@ -8,8 +8,8 @@ android {
     defaultConfig {
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "3.0.0-preview.4"
+        versionCode = 5
+        versionName = "3.0.0-preview.5"
     }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

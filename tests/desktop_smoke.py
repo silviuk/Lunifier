@@ -8,9 +8,6 @@ app = Adw.Application(application_id="io.github.silviuk.Lunifier.Test")
 app.register(None)
 w = Desk(app)
 w.present()
-from lunifier.nearby import XML
-from gi.repository import Gio
-assert Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0].name == "org.bluez.LEAdvertisement1"
 stack = w.get_content().get_content()
 for name in ("edges", "link", "settings", "desk"):
     stack.set_visible_child_name(name)
@@ -58,24 +55,26 @@ with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEd
         while w.busy:
             GLib.MainContext.default().iteration(True)
         link.confirm_switch.assert_not_called()
+        import threading
+        launched = threading.Event()
+        release = threading.Event()
+        link.confirm_switch.side_effect = lambda *_: (launched.set(), release.wait(5))
         w.backend().all_sent = True
         w.switch(w.backend(), 1, "left", 0.3)
         while w.busy:
             GLib.MainContext.default().iteration(True)
+        assert launched.wait(1) and not w.busy
+        release.set()
         link.confirm_switch.assert_called_once()
     w.link.set_active(False)
     assert not w.share and w.peer is None
     link.stop.assert_called_once()
 w.provider.set_selected(3)
 assert not any(row.get_sensitive() for row in w.rows)
-w.provider.set_selected(4)
-w.ip.set_text("8.8.8.8")
-assert not any(row.get_sensitive() for row in w.rows)
-w.ip.set_text("10.0.1.1")
-assert w.rows[0].get_sensitive()
-w.provider.set_selected(5)
-assert w.rows[1].get_title()=="HDMI 1" and all(row.get_sensitive() for row in w.rows)
-assert not w.enabled.get_sensitive()
+for mode in (4,5,6):
+    w.provider.set_selected(mode)
+    assert w.rows[0].get_sensitive() and not w.rows[2].get_sensitive()
+    assert w.peer is None
 w.provider.set_selected(1)
 w.edges[0].set_selected(1)
 with patch("lunifier.desk.ScreenEdgeDetector") as detector, patch.object(w.backend(), "send", return_value="Sent"):

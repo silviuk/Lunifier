@@ -25,17 +25,6 @@ def test_double_touch_requires_two_distinct_visits():
     assert knocks(["left"] * 3 + [None] * 16 + ["left"] * 3) == 0
 
 
-def test_beacon_only_suggests_a_valid_address():
-    from lunifier.nearby import beacon, read_beacon
-    mac = "10:23:45:67:89:AB"
-    data = beacon(mac, 5, "Desktop 🖥")
-    assert data == bytes.fromhex("4C554E4901051023456789AB00000000") + b"Desktop "
-    assert read_beacon(data) == (mac, 5, "Desktop ")
-    for invalid in [data[:15], data + bytes(8), b"LUNI" + bytes(12),
-                    data[:5] + bytes([31]) + data[6:], data[:6] + bytes(6) + data[12:]]:
-        assert read_beacon(invalid) is None
-
-
 def test_solaar_requires_an_unambiguous_active_device():
     from lunifier.providers import Solaar
     engine = Mock()

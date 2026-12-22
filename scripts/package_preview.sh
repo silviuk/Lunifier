@@ -7,19 +7,19 @@ for variant in standard nosync; do
     mkdir -p "$app" "$root/DEBIAN" "$root/usr/share/applications"
     chmod 755 "$root" "$root/DEBIAN"
     tar -C "$src" --exclude=__pycache__ -cf - lunifier | tar -C "$app" -xf -
-    extras=", bluez, python3-bleak"
+    extras=", bluez"
     if [ "$variant" = nosync ]; then
         cp scripts/no-btsync "$app/lunifier/"
         extras=""
     fi
     cat > "$root/DEBIAN/control" <<EOF
 Package: lunifier3-preview
-Version: 3.0.0~preview3
+Version: 3.0.0~preview5
 Architecture: all
 Maintainer: silviuk <silviuk@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-gi, python3-hid, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
 Recommends: python3-xlib, xclip$extras
-Suggests: solaar, ddcutil
+Suggests: solaar
 Description: Lunifier 3 GNOME preview ($variant)
 EOF
     install -Dm644 "$src/resources/icon.svg" "$root/usr/share/icons/hicolor/scalable/apps/lunifier3.svg"
@@ -39,7 +39,7 @@ Exec=/usr/bin/lunifier3
 Icon=lunifier3
 Categories=Utility;
 EOF
-    file="Lunifier-3-preview3-$variant.deb"
+    file="Lunifier-3-preview5-$variant.deb"
     dpkg-deb --root-owner-group --build "$root" "$file"
     dpkg-deb --info "$file"
     extracted=$(mktemp -d)

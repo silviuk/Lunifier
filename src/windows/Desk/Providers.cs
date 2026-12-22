@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using Lunifier.Windows.Core;
 using Windows.Devices.Enumeration;
 
@@ -46,26 +44,4 @@ sealed class Huawei : IProvider
         return $"{services.Count} ScreenHop service(s) found. Read-only until hardware recovery is verified.";
     }
     public Task<string> Send(int channel) => throw new NotSupportedException("Huawei discovery only.");
-}
-
-sealed class Tesmart(string address) : IProvider
-{
-    public static bool Valid(string ip) =>
-        IPAddress.TryParse(ip, out var host) && host.ToString() == ip &&
-        host.GetAddressBytes() is [var a, var b, _, > 0 and < 255] &&
-        (a == 10 || a == 172 && b is >=16 and <=31 || a == 192 && b == 168);
-    public static byte[] Packet(int channel) => channel is >=1 and <=3
-        ? [0xaa,0xbb,3,1,(byte)channel,0xee] : throw new ArgumentOutOfRangeException();
-    public Task<string> Discover() => Task.FromResult(Valid(address)
-        ? "Address valid. Requests use TCP 5000 on a trusted network." : "Enter a private IPv4 address.");
-    public async Task<string> Send(int channel)
-    {
-        byte[] bytes = Packet(channel);
-        if (!Valid(address)) return "Enter a private IPv4 address.";
-        using var client = new TcpClient();
-        using var deadline = new CancellationTokenSource(3500);
-        await client.ConnectAsync(IPAddress.Parse(address),5000,deadline.Token);
-        await client.GetStream().WriteAsync(bytes,deadline.Token);
-        return $"Sent request for channel {channel}.";
-    }
 }
