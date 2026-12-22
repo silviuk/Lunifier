@@ -51,6 +51,8 @@ jobs:
       - name: Test stock Android 37.2 HID access
         run: |
           sudo chown "$USER" /dev/kvm
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          adb start-server
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-37.2;google_apis;x86_64"
           "$sdk/sdkmanager" "emulator" "$image"
