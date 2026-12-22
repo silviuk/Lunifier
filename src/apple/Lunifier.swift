@@ -14,33 +14,38 @@ import SwiftUI
     }
     @Published var armed=false
     func destination() -> String {
-        (slot==0 ? "All verified devices" : "Slot \(slot)")+" · Use the physical buttons to return."
+        (family==3 || slot==0 ? "All verified devices" : "Slot \(slot)")+" · Use the physical buttons to return."
     }
     let monitor=EdgeMonitor()
     @Published var request=0
     @Published var globalKeys=false
-    @Published var family=UserDefaults.standard.integer(forKey:"family") {
-        didSet { UserDefaults.standard.set(family,forKey:"family"); status="Check your receiver." }
+    @Published var family=UserDefaults.standard.object(forKey:"family") as? Int ?? 3 {
+        didSet { UserDefaults.standard.set(family,forKey:"family"); status="Check your devices." }
     }
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
-        didSet { UserDefaults.standard.set(slot,forKey:"slot"); status="Check your receiver." }
+        didSet { UserDefaults.standard.set(slot,forKey:"slot"); status="Check your devices." }
     }
-    init() { monitor.$armed.assign(to:&$armed); monitor.$shortcuts.assign(to:&$globalKeys) }
+    init() { UserDefaults.standard.removeObject(forKey:"kvm"); monitor.$armed.assign(to:&$armed); monitor.$shortcuts.assign(to:&$globalKeys) }
     @Published var busy = false
     func receiver(_ channel: Int) {
         guard !busy, (0...3).contains(channel) else { return }
         busy = true
-        status = "Checking receiver…"
+        status = "Checking devices…"
         Task {
             let filter=Int32(family), selected=Int32(slot)
             let count = await Task.detached { lunifier_receiver(Int32(channel),filter,selected) }.value
             if count<=0 { monitor.stop() }
             switch count {
-            case -3: status = "USB write failed. Check each device before retrying."
+            case -3: status = "Device access failed. Check each device before retrying."
             case -2: status = "Connect only one receiver."
-            case -1: status = "Connect a Bolt or Unifying receiver and check Input Monitoring access."
+            case -1: status = "Check your connection and Input Monitoring access."
             case 0: status = "No verified devices. Wake them and try again."
-            default: status = (channel==0 ? "Verified slots · " : "Channel \(channel) sent to slots · ")+Desk.slots(count).map(String.init).joined(separator:", ")
+            default:
+                if filter==3 {
+                    status = channel==0 ? "Verified devices · \(count)" : "Channel \(channel) requested on \(count) devices."
+                } else {
+                    status = (channel==0 ? "Verified slots · " : "Channel \(channel) sent to slots · ")+Desk.slots(count).map(String.init).joined(separator:", ")
+                }
             }
             busy = false
         }
@@ -108,14 +113,17 @@ struct DeskView: View {
     }
     private var connection: some View {
         Section {
-                Picker("Receiver",selection:$control.family) {
+                Picker("Connection",selection:$control.family) {
+                    Text("Paired mouse or keyboard").tag(3)
                     Text("Any receiver").tag(0)
                     Text("Bolt").tag(1)
                     Text("Unifying").tag(2)
                 }
+                if control.family != 3 {
                 Picker("Receiver slot",selection:$control.slot) {
                     Text("All verified slots").tag(0)
                     ForEach(1...6,id:\.self) { Text("Slot \($0)").tag($0) }
+                }
                 }
                 Picker("This Mac",selection:$home) {
                     Text("Unset").tag(0)

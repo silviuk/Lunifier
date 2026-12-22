@@ -57,7 +57,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.rows.append(row)
             group.add(row)
         self.stack = stack
-        self.info = Adw.ActionRow(title="Choose a connection and find your devices.", use_markup=False)
+        self.info = Adw.ActionRow(title="Choose another channel or set up a screen edge.", use_markup=False)
         group.add(self.info)
         try:
             cfg = json.loads(PATH.read_text())
@@ -89,12 +89,12 @@ class Desk(Adw.ApplicationWindow, Advanced):
         edges = Adw.PreferencesGroup(title="Screen edges")
         tab("edges", "Edges", "video-display-symbolic").add(edges)
         channels = ["Channel 1", "Channel 2", "Channel 3"]
-        self.home = combo(edges, "This computer", channels)
+        self.home = combo(hardware, "This computer", channels)
         self.setup_layout(edges,combo,cfg)
         self.edges = [combo(edges, name, ["Off"] + channels) for name in EDGES]
-        self.timing(edges,cfg)
         self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
         edges.add(self.enabled)
+        self.timing(edges,cfg)
         self.parked = None
         self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
         edges.add(self.repeat)
@@ -227,12 +227,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
         side = entry(edge, ratio)
         if not side:
             return False
-        if side != "manual":
+        if self.align.get_active() and side != "manual":
             self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
-            if self.align.get_active():
-                CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
+            CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
         if self.share and safe_text(text):
             self.get_clipboard().set(text)
         return False

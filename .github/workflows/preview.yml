@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   android:
-    if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
+    if: "!contains(github.event.head_commit.message, '[no android]') && !contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -48,6 +48,8 @@ jobs:
       - run: |
           swiftc Desk.swift ../../tests/apple/main.swift -o check
           ./check
+          clang ../../tests/apple/reply.c -framework IOKit -framework Carbon -framework CoreFoundation -o reply-check
+          ./reply-check
           brew install xcodegen
           xcodegen generate
           xcodebuild -scheme LunifierMac -configuration Debug -destination 'platform=macOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO build

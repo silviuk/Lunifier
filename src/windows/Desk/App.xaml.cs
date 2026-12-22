@@ -49,7 +49,7 @@ sealed partial class PanelView
     public ScrollViewer Root { get; } = new();
     StackPanel body = null!;
     readonly StackPanel sections = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
-    readonly TextBlock status = Label("Choose a connection and find your devices.");
+    readonly TextBlock status = Label("Choose another channel or set up a screen edge.");
     readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
@@ -133,6 +133,7 @@ sealed partial class PanelView
         body=sections;
         Heading("Your desk",32);
         body.Children.Add(Label("Choose the channel your mouse or keyboard uses on this computer. Switching works offline."));
+        body.Children.Add(home);
         var grid=new Grid {ColumnSpacing=12};
         for(int i=1;i<=3;i++) {
             int channel=i;
@@ -152,7 +153,6 @@ sealed partial class PanelView
         scan.Click+=async (_,_)=>{ enabled.IsOn=false; await Run(()=>Backend().Discover()); };
         body.Children.Add(scan);
         Heading("Screen edges",21);
-        body.Children.Add(home);
         SetupAdvanced();
         var layout=new Grid {ColumnSpacing=10,RowSpacing=10};
         for(int i=0;i<2;i++){layout.ColumnDefinitions.Add(new()); layout.RowDefinitions.Add(new(){Height=GridLength.Auto});}
@@ -162,13 +162,13 @@ sealed partial class PanelView
             layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
         }
         body.Children.Add(layout);
+        body.Children.Add(enabled);
         body.Children.Add(ActionButton("Preview active edges",PreviewEdges));
         body.Children.Add(delay);
         body.Children.Add(span);
         body.Children.Add(cooldown);
         body.Children.Add(knock);
         body.Children.Add(knockTime);
-        body.Children.Add(enabled);
         body.Children.Add(repeat);
         body.Children.Add(Label("Choose an edge on each display. With rearming off, this works once."));
         if(!NoSync)AddLink();

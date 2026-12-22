@@ -111,10 +111,10 @@ sealed partial class PanelView {
         });
         link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
             if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
-            if(Entry(edge) is string entry) {
+            if(align.IsOn && Entry(edge) is string entry) {
                 parked=null;
                 detector?.NotifySwitchedIn(entry);
-                if(align.IsOn)CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
+                CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
             }
             if(share && SafeText(text) is string safe) {
                 try {

@@ -119,8 +119,8 @@ w.parked = ("left", 0, 100)
 with patch("lunifier.desk.CursorManager") as cursor:
     w.receive(w.peer, "left", .5, None)
     cursor.assert_not_called()
-    w.detector.notify_switched_in.assert_called_once_with("right")
-    assert w.parked is None
+    w.detector.notify_switched_in.assert_not_called()
+    assert w.parked == ("left", 0, 100)
 w.close()
 os.environ["LUNIFIER_NO_BTSYNC"] = "1"
 assert not w.tray.sni_reg_id and not w.tray.menu_reg_id
