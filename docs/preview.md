@@ -1,4 +1,4 @@
-# Lunifier 3 · Preview 5
+# Lunifier 3 previews
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -17,7 +17,7 @@ The first switch is one-shot by default. Turn on **Rearm after the pointer retur
 
 GitHub Actions downloads require a GitHub sign-in. Close older versions before running the preview. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) is still the stable release.
 
-- [Windows x64](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · Run Windows-Setup or extract WinUI-x64 and open Lunifier3.exe. Setup downloads .NET 10 Desktop Runtime if it’s missing. Use the portable build for offline installation.
+- [Windows x64 Preview 7](https://github.com/silviuk/Lunifier/actions/runs/51835433279) · Run Windows-Setup or extract WinUI-x64 and open Lunifier3.exe. Setup downloads .NET 10 Desktop Runtime if it’s missing. Use the portable build for offline installation.
 - [Linux](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · Install one Debian package and run `lunifier3`. On Ubuntu 24.04, you can also extract GNOME.tar.gz and run `python3 -m lunifier.desk` with `python3-gi python3-hid gir1.2-gtk-4.0 gir1.2-adw-1`. Edge detection and global shortcuts need X11. Use channel buttons on Wayland.
 - [Mac](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · The app is unsigned. **Paired mouse or keyboard** checks for a compatible Logitech control interface on directly paired devices. This is experimental. You can also select an existing Bolt or Unifying receiver. macOS may ask for Input Monitoring.
 - [Android Preview 6](https://github.com/silviuk/Lunifier/actions/runs/51045659154) · For a directly paired Logitech mouse or keyboard, choose **Bluetooth → Check devices**. This experimental path requires Android API 37.1 or later and system authorization for [HID access](https://developer.android.com/reference/android/hardware/hid/HidManager). The stock API 37.2 emulator denied access to the normal debug APK. Pairing alone does not grant it. If access is blocked, Lunifier cannot switch a paired device on that system. If you already use a Bolt or Unifying receiver, choose **Logitech USB** instead. Both paths operate locally. No real Bluetooth channel switch has been verified.
@@ -26,7 +26,7 @@ There’s no iOS build in this preview. The previous app depended on a remote sw
 
 ## Optional extras
 
-**Windows and Linux** can import a 2.x layout and timing from **Startup**. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
+To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Startup** on Linux. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
 
 **Bluetooth sync** is optional on Windows and Linux X11. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
