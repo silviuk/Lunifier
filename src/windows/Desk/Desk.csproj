@@ -10,11 +10,12 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.0.0-preview.5</Version>
+    <Version>3.0.0-preview.7</Version>
     <AssemblyName>Lunifier3</AssemblyName>
     <ApplicationIcon>../Lunifier.Windows/Resources/icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../Lunifier.Windows/Resources/icon.png;../Lunifier.Windows/Resources/icon.ico" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
     <Compile Include="../Lunifier.Windows/Core/BluetoothPeer.cs" Link="Core/BluetoothPeer.cs" />
@@ -25,4 +26,7 @@
     <Compile Include="../Lunifier.Windows/Core/MonitorManager.cs" Link="Core/MonitorManager.cs" />
     <Compile Include="../Lunifier.Windows/Config/AppConfig.cs" Link="Config/AppConfig.cs"/>
   </ItemGroup>
+  <Target Name="PublishUIResources" AfterTargets="Publish">
+    <Copy SourceFiles="$(TargetDir)App.xbf;$(TargetDir)$(AssemblyName).pri" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
 </Project>

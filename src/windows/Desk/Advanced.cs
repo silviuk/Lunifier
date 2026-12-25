@@ -99,7 +99,6 @@ sealed partial class PanelView {
         display.ItemsSource=monitors.Select(m=>m.Name).ToArray();
         display.SelectedIndex=0;
         port.SelectedIndex=4;
-        body.Children.Add(host);
         body.Children.Add(display);
         body.Children.Add(useDisplay);
     }
@@ -121,7 +120,7 @@ sealed partial class PanelView {
         });
     }
     void Diagnostics() {
-        Heading("Startup",21);
+        Card("Startup","\uE7E8");
         var login=new ToggleSwitch{Header="Launch at sign-in"};
         if(!Testing) {
             using var key=Registry.CurrentUser.OpenSubKey(startupKey);
@@ -135,18 +134,20 @@ sealed partial class PanelView {
                 else key.DeleteValue(startupName,false);
             } catch {status.Text="Windows blocked the startup change.";}
         };
+        body.Children.Add(host);
         body.Children.Add(login);
         body.Children.Add(minimized);
         body.Children.Add(resume);
         body.Children.Add(ActionButton("Import 2.x layout and timing",Import));
-        Heading("Diagnostics",21);
+        Tab("Diagnostics","\uE9D9");
+        Card("Activity log","\uE9F9");
         body.Children.Add(level);
         body.Children.Add(logs);
         var row=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 Preview 5 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 Preview 7 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

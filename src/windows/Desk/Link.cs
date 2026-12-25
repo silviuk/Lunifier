@@ -44,12 +44,14 @@ sealed partial class PanelView {
     }
 
     void AddLink() {
-        Heading("Optional Bluetooth sync",21);
+        Tab("Bluetooth sync","\uE702");
+        Card("Optional sync","\uE895");
         body.Children.Add(Label("Switching works without sync. For pointer position or text, pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
         remote.SelectedIndex=1;
         body.Children.Add(address);
         body.Children.Add(remote);
         body.Children.Add(port);
+        Card("Sharing","\uE8C8");
         body.Children.Add(linkToggle);
         body.Children.Add(align);
         body.Children.Add(connection);

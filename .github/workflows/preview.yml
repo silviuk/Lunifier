@@ -148,23 +148,23 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-preview5
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-preview7
           $dest = "$env:RUNNER_TEMP\desk3"
-          $setup = Start-Process dist/Lunifier-Setup-3.0.0-preview5.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
+          $setup = Start-Process dist/Lunifier-Setup-3.0.0-preview7.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed $($setup.ExitCode)" }
           $check = Start-Process "$dest/Lunifier3.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode) { throw "Installed preview failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-preview5.exe
+          path: dist/Lunifier-Setup-3.0.0-preview7.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.5.0 -SourceAppDir "$PWD/preview" -OutputName Preview5.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.7.0 -SourceAppDir "$PWD/preview" -OutputName Preview7.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/Preview5.msix
+          path: dist/Preview7.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[clients]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

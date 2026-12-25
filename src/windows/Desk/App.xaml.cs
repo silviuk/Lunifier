@@ -13,21 +13,25 @@ public partial class App : Application
     private Window? window;
     EventWaitHandle? wake;
     RegisteredWaitHandle? listener;
-    public App() {
-        if(PanelView.Testing)UnhandledException+=(_,e)=>File.WriteAllText(
-            Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),e.Message+"\n"+e.Exception);
-        InitializeComponent();
-    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr hwnd);
+    public App() => InitializeComponent();
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
         if(!PanelView.Testing) {
             wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Lunifier3Preview.Show",out bool first);
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
-        window = new Window { Title = "Lunifier 3 · Preview", SystemBackdrop = new MicaBackdrop() };
-        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(750,850));
+
+        window = new Window { Title = "Lunifier 3 · Preview" };
+        var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
+        int width=Math.Min((int)(940*scale),area.Width);
+        int height=Math.Min((int)(780*scale),area.Height);
+        window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
         var view = new PanelView();
         window.Content = view.Root;
+        view.Chrome(window);
         if (PanelView.Testing) view.Root.Loaded += async (_,_) => {
             try { await view.Check(); Environment.Exit(0); }
             catch (Exception ex) { File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"smoke-error.txt"),ex.ToString()); Environment.Exit(1); }
@@ -46,10 +50,7 @@ public partial class App : Application
 
 sealed partial class PanelView
 {
-    public ScrollViewer Root { get; } = new();
-    StackPanel body = null!;
-    readonly StackPanel sections = new() { Padding = new Thickness(28), Spacing=14, MaxWidth=730 };
-    readonly TextBlock status = Label("Choose another channel or set up a screen edge.");
+    readonly TextBlock status = Label("Wake your mouse or keyboard, then check devices.");
     readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
@@ -64,6 +65,7 @@ sealed partial class PanelView
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
+        await CheckLayout();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         for(int i=0;i<provider.Items.Count;i++) {
@@ -106,77 +108,52 @@ sealed partial class PanelView
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
     record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=false);
 
-    static ComboBox Choice(string title, string[] items) => new() {Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+    static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
-    void Heading(string text, int size) {
-        if(size==21 && text!="Devices"){
-            var content=new StackPanel{Spacing=12,Visibility=Visibility.Collapsed};
-            var button=new Microsoft.UI.Xaml.Controls.Primitives.ToggleButton {
-                Content="＋  "+text,HorizontalAlignment=HorizontalAlignment.Stretch,
-                HorizontalContentAlignment=HorizontalAlignment.Left,MinHeight=44 };
-            AutomationProperties.SetName(button,text);
-            button.Checked+=(_,_)=>{button.Content="−  "+text;content.Visibility=Visibility.Visible;};
-            button.Unchecked+=(_,_)=>{button.Content="＋  "+text;content.Visibility=Visibility.Collapsed;};
-            sections.Children.Add(button);
-            sections.Children.Add(content);
-            body=content;
-            return;
-        }
-        var label=Label(text);
-        label.FontSize=size;
-        label.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
-        body.Children.Add(label);
-    }
     public PanelView()
     {
-        Root.Content=sections;
-        body=sections;
-        Heading("Your desk",32);
-        body.Children.Add(Label("Choose the channel your mouse or keyboard uses on this computer. Switching works offline."));
+        BuildShell();
+        Tab("Dashboard","\uE80F");
+        Card("Easy-Switch","\uE8C8");
         body.Children.Add(home);
-        var grid=new Grid {ColumnSpacing=12};
-        for(int i=1;i<=3;i++) {
-            int channel=i;
-            grid.ColumnDefinitions.Add(new ColumnDefinition());
-            var button=new Button {HorizontalAlignment=HorizontalAlignment.Stretch, MinHeight=76};
-            button.Click+=async (_,_)=> await Switch(channel,true);
-            Grid.SetColumn(button,i-1);
-            grid.Children.Add(button);
-            channels.Add(button);
-        }
-        body.Children.Add(grid);
-        body.Children.Add(status);
-        AutomationProperties.SetLiveSetting(status,Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        Heading("Devices",21);
+        for(int i=1;i<=3;i++)AddChannel(i);
+        body.Children.Add(channelGrid);
+        body.Children.Add(edgeSummary);
+        Card("Devices","\uE772");
         body.Children.Add(provider);
-        var scan=new Button {Content="Check devices"};
         scan.Click+=async (_,_)=>{ enabled.IsOn=false; await Run(()=>Backend().Discover()); };
         body.Children.Add(scan);
-        Heading("Screen edges",21);
+        body.Children.Add(status);
+        AutomationProperties.SetLiveSetting(status,Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        status.RegisterPropertyChangedCallback(TextBlock.TextProperty,(_,_)=>tip.Text=activeTab==0?string.Empty:status.Text);
+        Tab("Screen edges","\uE7F4");
+        Card("Display layout","\uE81E");
         SetupAdvanced();
-        var layout=new Grid {ColumnSpacing=10,RowSpacing=10};
-        for(int i=0;i<2;i++){layout.ColumnDefinitions.Add(new()); layout.RowDefinitions.Add(new(){Height=GridLength.Auto});}
         foreach(var edge in new[]{"Left","Right","Top","Bottom"}) {
             var c=Choice(edge,["Off","Channel 1","Channel 2","Channel 3"]);
-            Grid.SetColumn(c,edges.Count%2); Grid.SetRow(c,edges.Count/2);
             layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
         }
         body.Children.Add(layout);
         body.Children.Add(enabled);
         body.Children.Add(ActionButton("Preview active edges",PreviewEdges));
-        body.Children.Add(delay);
-        body.Children.Add(span);
-        body.Children.Add(cooldown);
-        body.Children.Add(knock);
-        body.Children.Add(knockTime);
         body.Children.Add(repeat);
-        body.Children.Add(Label("Choose an edge on each display. With rearming off, this works once."));
+        body.Children.Add(Label("Assign an edge to another channel. With rearming off, switching stops after one use."));
+        Card("Timing","\uE916");
+        AddRange(delay,"Edge delay"," ms");
+        AddRange(span,"Active center","%");
+        AddRange(cooldown,"Cooldown"," ms");
+        body.Children.Add(knock);
+        AddRange(knockTime,"Second touch within"," ms");
         if(!NoSync)AddLink();
-        Heading("Appearance and shortcuts",21);
+        Tab("Settings","\uE713");
+        Card("Appearance and shortcuts","\uE790");
         var shortcutsPanel=body;
         body.Children.Add(theme);
         Diagnostics();
         body=shortcutsPanel;
+        Select(0);
+        Resize();
+        Paint();
         try {
             if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
@@ -229,7 +206,6 @@ sealed partial class PanelView
         provider.IsEnabled=!busy;
         for(int i=0;i<3;i++) {
             bool here=i==home.SelectedIndex && IsLogitech;
-            channels[i].Content=here ? $"Channel {i+1}\nThis computer" : $"Channel {i+1}\nSwitch →";
             channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3;
         }
         var config=Snapshot();
@@ -238,6 +214,8 @@ sealed partial class PanelView
         enabled.IsEnabled=IsLogitech && active.Length>0 && !active.Contains(config.MyChannel);
         repeat.IsEnabled=enabled.IsEnabled && !busy;
         if(!enabled.IsEnabled) enabled.IsOn=false;
+        PaintChannels();
+        scan.IsEnabled=!busy;
         if(!enabled.IsOn || busy)return;
 
         var current=new EdgeDetector(config);
