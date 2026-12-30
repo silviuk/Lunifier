@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC3" };
+        window = new Window { Title = "Lunifier 3.0 RC4" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)

@@ -17,7 +17,7 @@ for variant in standard nosync; do
     fi
     cat > "$root/DEBIAN/control" <<EOF
 Package: lunifier3-preview
-Version: 3.0.0~rc3
+Version: 3.0.0~rc4
 Architecture: all
 Maintainer: silviuk <silviuk@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-gi, python3-hid, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
@@ -37,12 +37,12 @@ EOF
     cat > "$root/usr/share/applications/lunifier3.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Lunifier 3.0 RC3
+Name=Lunifier 3.0 RC4
 Exec=/usr/bin/lunifier3
 Icon=lunifier3
 Categories=Utility;
 EOF
-    file="Lunifier-3-rc3-$variant.deb"
+    file="Lunifier-3-rc4-$variant.deb"
     dpkg-deb --root-owner-group --build "$root" "$file"
     dpkg-deb --info "$file"
     extracted=$(mktemp -d)

@@ -1,4 +1,4 @@
-# Lunifier 3.0 RC3 for Windows and Linux
+# Lunifier 3.0 RC4 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -9,9 +9,9 @@ Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to c
 3. In **Screen edges**, assign the right edge to channel 2 and turn on edge switching. Leave Bluetooth sync off.
 4. On the desktop, choose channel 2 for **This computer** and map its left edge to channel 1. Run Lunifier there if you want to switch back using an edge. You can always use the physical channel button instead.
 
-New setups rearm after the pointer returns. Turn off **Rearm after the pointer returns** for a single switch. Upgrades keep your previous setting. Move the pointer away from the edge when you return. The movement guard and cooldown help avoid bouncing straight back. For extra protection, require two touches and move off the edge between them.
+New setups rearm after the pointer returns. With rearming on, a sleeping or unresponsive device no longer turns off edge switching. Check the dashboard for individual device results. Turn off **Rearm after the pointer returns** for a single switch. Upgrades keep your previous setting. Move the pointer away from the edge when you return. The movement guard and cooldown help avoid bouncing straight back. For extra protection, require two touches and move off the edge between them.
 
-Move the slider in **Active area** to see how much of each assigned edge responds. The diagram follows the selected display. Use **Preview active edges** to show the strips again on your screens. You can change the active area, delay and cooldown. Check your layout again after rearranging screens. Manual switches ask for confirmation by default. Turn off **Confirm manual switches** in Settings if you want to switch immediately. Cancelling leaves edge switching as it was.
+Move the slider in **Active area** to see how much of each assigned edge responds. Until you assign a destination, **Preview all four edges** shows a sample on the selected display without enabling switching. Once you assign a destination, the diagram shows just your configured edges. Use **Preview active edges** to show the strips again on your screens. You can change the active area, delay and cooldown. Check your layout again after rearranging screens. Manual switches ask for confirmation by default. Turn off **Confirm manual switches** in Settings if you want to switch immediately. Cancelling leaves edge switching as it was.
 
 Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
@@ -19,8 +19,8 @@ Give your computers short names under **Settings → Channel names**. In **Scree
 
 Close any running copy before starting. Lunifier uses the 3.x preview settings and keeps your 2.x settings separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
 
-- [**Windows x64 RC3**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.3) — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
-- [**Ubuntu 24.04 RC3**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.3) — In the download folder, run `sudo apt install ./Lunifier-3-rc3-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
+- [**Windows x64 RC4**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.4) — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
+- [**Ubuntu 24.04 RC4**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.4) — In the download folder, run `sudo apt install ./Lunifier-3-rc4-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
 
 ### GNOME Wayland
 
