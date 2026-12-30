@@ -180,10 +180,14 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector, patch.object(w.backe
     assert w.enabled.get_active()
     detector.return_value.notify_switched_out.assert_called_with("left", 0, 100)
     w.backend().all_sent=False
-    w.trigger(w.detector, 1, "left", 0.5, 0, 100)
-    while w.busy:
-        GLib.MainContext.default().iteration(True)
-    assert not w.enabled.get_active()
+    with patch.object(w.backend(), "send", return_value="Mouse · Sent\nKeyboard · No response") as partial:
+        for _ in range(2):
+            w.trigger(w.detector, 1, "left", 0.5, 0, 100)
+            while w.busy:
+                GLib.MainContext.default().iteration(True)
+            assert w.enabled.get_active() and w.parked == ("left", 0, 100)
+        assert partial.call_count == 2
+    w.enabled.set_active(False)
 import json
 from pathlib import Path
 legacy = Path(config.name) / "lunifier/config.json"

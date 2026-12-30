@@ -142,7 +142,18 @@ sealed partial class PanelView
         enabled.IsOn=true;
         await Run(()=>Task.FromResult("Mouse · Bluetooth · Ready"));
         if(!enabled.IsOn)throw new Exception("Scan disabled edges");
-        enabled.IsOn=false;
+        var partialSwitch=new TestSwitch();
+        for(int i=0;i<2;i++){
+            parked=("right",1919,540);
+            await SendSwitch(partialSwitch,3,"right",0.5);
+            if(!enabled.IsOn || parked==null || deviceRows.Children.Count!=3 || partialSwitch.Count!=i+1)
+                throw new Exception("A sleeping receiver slot disabled repeated edge switching");
+        }
+        repeat.IsOn=false;
+        enabled.IsOn=true;
+        await SendSwitch(partialSwitch,3,"right",0.5);
+        if(enabled.IsOn || parked!=null)throw new Exception("One-shot switching stayed armed");
+        repeat.IsOn=true;
         useDisplay.IsOn=false;
         if(enabled.IsEnabled)throw new Exception("Disabled monitor");
         var reply=new byte[20];
@@ -334,14 +345,25 @@ sealed partial class PanelView
             finally {prompt=false;Update();}
             if(closed || busy || !channels[channel-1].IsEnabled)return;
         }
+        await SendSwitch(backend,channel,edge,ratio);
+    }
+    sealed class TestSwitch : IProvider {
+        public int Count {get;private set;}
+        public Task<string> Discover()=>throw new NotSupportedException();
+        public Task<string> Send(int channel){
+            Count++;
+            return Task.FromResult("Keyboard · Sent\nSleeping mouse · No response\nMouse · Sent");
+        }
+    }
+    async Task SendSwitch(IProvider backend,int channel,string edge,double ratio) {
         if(!repeat.IsOn)enabled.IsOn=false;
         var link=peer;
         bool sharing=share;
         bool position=align.IsOn && edge!="manual";
-        bool success=false;
         await Run(async ()=>{
             var result=await backend.Send(channel);
-            success=backend is Logitech {AllSent:true};
+            // A sleeping receiver slot can prevent confirmation. Only sync needs every device.
+            bool success=backend is Logitech {AllSent:true};
             if((sharing || position) && !closed && link!=null && link==peer && success &&
                 remote.SelectedIndex+1==channel && link.IsConnected)
                 _ = Task.Run(()=>{
@@ -351,9 +373,5 @@ sealed partial class PanelView
                 });
             return result;
         });
-        if(!success && !closed){
-            enabled.IsOn=false;
-            if(deviceRows.Children.Count>0)status.Text="Some devices did not switch. Check them before trying again.";
-        }
     }
 }

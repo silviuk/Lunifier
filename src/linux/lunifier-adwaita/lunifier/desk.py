@@ -560,12 +560,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
     def finish(self, message, sent=False):
         self.busy = False
         if not self.closed:
-            if not sent:
-                self.enabled.set_active(False)
+            # A sleeping receiver slot must not override the user's rearm preference.
             lines = message.splitlines()
             if lines and all(" · " in line for line in lines) and self.provider.get_selected() != 3:
                 self.show_devices(lines)
-                self.info.set_title("Device status" if sent else "Some devices did not switch. Check them before trying again.")
+                self.info.set_title("Device status" if sent else "Check the switch result for each device.")
             else:
                 self.show_devices([])
                 self.info.set_title(message)
