@@ -48,6 +48,13 @@ def check_layout():
 
 if os.getenv("LUNIFIER_CAPTURE"):
     check_layout()
+w.pages["edges"].activate()
+w.span.set_value(40)
+settle()
+assert len(w.diagram.sides)==4 and w.preview.get_sensitive()
+assert not w.enabled.get_sensitive() and not w.maps["0"]["edges"]
+assert len(w.overlay._x11_windows)==4
+w.overlay.hide()
 stack = w.stack
 for name in ("edges", "link", "settings", "diagnostics", "desk"):
     w.pages[name].activate()
@@ -266,6 +273,11 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test","LUNIFIER_NO_BTSYNC":"0"})
             settle()
         payload = json.loads(bus.call.call_args.args[4].unpack()[0])
         assert payload["span"] == 55 and payload["preview"][0]["sides"] == ["right"]
+        desk.edges[1].set_selected(0)
+        send_config(bridge, desk.capture_layout({}), preview=True)
+        sample = json.loads(bus.call.call_args.args[4].unpack()[0])
+        assert not sample["outputs"] and len(sample["preview"][0]["sides"])==4
+        desk.edges[1].set_selected(3)
     # A pending approval must not carry over to another connection.
     with patch.object(bridge, "bus", bus), patch.object(bridge, "write_text") as write:
         desk.peer = Mock(is_connected=True)

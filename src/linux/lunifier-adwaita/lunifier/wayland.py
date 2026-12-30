@@ -119,8 +119,14 @@ class ShellBridge:
                     sides = [side for side,ch in data["edges"].items() if ch != w.home.get_selected()+1]
                     if sides:
                         outputs.append(dict(id=m.id, x=m.left, y=m.top, w=m.width, h=m.height, sides=sides))
+        highlights = outputs if preview else []
+        sample = w.sample_display() if preview else None
+        if sample is not None:
+            # Only the preview may include unassigned sides, never the gesture detector.
+            highlights = [dict(id=sample.id, x=sample.left, y=sample.top, w=sample.width, h=sample.height,
+                               sides=["left","right","top","bottom"])]
         payload = dict(sync=w.peer is not None and not w.closed, observe=observe, arrival=arrival,
-                       outputs=outputs if active else [], preview=outputs if preview else [], keys=w.keys.get_active() and not w.closed,
+                       outputs=outputs if active else [], preview=highlights, keys=w.keys.get_active() and not w.closed,
                        span=w.span.get_value(), delay=w.delay.get_value(), cooldown=w.cooldown.get_value(),
                        twice=w.knock.get_active(), interval=w.timeout.get_value(), serial=self.serial)
         self.bus.call(SHELL, PATH, IFACE, "Configure", GLib.Variant("(s)", (json.dumps(payload),)),

@@ -255,6 +255,13 @@ class Advanced:
         group.add(row)
         self.preview = action(group, "Preview active edges", self.preview_edges)
 
+    def sample_display(self):
+        index = self.display.get_selected()
+        if self.use_display.get_active() and index < len(self.monitors) and not any(
+                row.get_selected() in (1,2,3) for row in self.edges):
+            return self.monitors[index]
+        return None
+
     def draw_area(self):
         index = self.display.get_selected()
         if index < len(self.monitors):
@@ -265,14 +272,18 @@ class Advanced:
         pct = int(self.span.get_value())
         self.diagram.percent = pct
         self.diagram.sides = tuple(e for e,ch in sides.items() if ch != here and self.use_display.get_active())
+        sample = self.sample_display() is not None
+        if sample:
+            self.diagram.sides = SIDES
+        self.preview.set_title("Preview all four edges" if sample else "Preview active edges")
         self.diagram.queue_draw()
         self.percent.set_label(f"{pct}%")
         if not self.use_display.get_active():
             hint = "This display is disabled."
         elif here in sides.values():
             hint = "Choose a channel other than this computer’s."
-        elif not self.diagram.sides:
-            hint = "Choose a channel for an edge above to see its active area."
+        elif sample:
+            hint = "Sample only. Choose a destination channel above to use an edge."
         elif pct == 100:
             hint = "The full length of each highlighted edge is active."
         else:
@@ -334,6 +345,9 @@ class Advanced:
         edges = {k:[edge for edge,ch in v["edges"].items() if ch != self.home.get_selected()+1]
                  for k,v in self.maps.items() if v["enabled"]}
         edges = {k:v for k,v in edges.items() if v}
+        sample = self.sample_display()
+        if sample is not None:
+            edges = {sample.id: list(SIDES)}
         if edges and self.wayland:
             if self.bridge and self.bridge.ready:
                 self.bridge.send(self.capture_layout({}), preview=True)

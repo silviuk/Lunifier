@@ -45,23 +45,24 @@ sealed partial class PanelView {
         zone.Width=Math.Min(204,124*aspect);
         zone.Height=Math.Min(124,204/aspect);
         percent.Text=$"{span.Value:0}%";
-        bool any=false;
+        bool sample=SampleArea;
         foreach(var (side,strip) in segments){
             bool vertical=side is "left" or "right";
-            bool visible=useDisplay.IsOn && edges[side].SelectedIndex>0 && edges[side].SelectedIndex!=home.SelectedIndex+1;
+            bool visible=sample || (useDisplay.IsOn && edges[side].SelectedIndex>0 && edges[side].SelectedIndex!=home.SelectedIndex+1);
             strip.Visibility=visible?Visibility.Visible:Visibility.Collapsed;
-            any|=visible;
             strip.Width=vertical?6:zone.Width*span.Value/100;
             strip.Height=vertical?zone.Height*span.Value/100:6;
         }
         double margin=(100-span.Value)/2;
         zoneHint.Text=!useDisplay.IsOn?"This display is disabled.":
             edges.Values.Any(e=>e.SelectedIndex==home.SelectedIndex+1)?"Choose a channel other than this computer’s.":
-            !any?"Choose a channel for an edge above to see its active area.":
+            sample?"Sample only. Choose a destination channel above to use an edge.":
             margin==0?"The full length of each highlighted edge is active.":
             $"The middle {span.Value:0}% is active. The outer {margin:0.#}% at each end stays off.";
-        previewButton.IsEnabled=maps.Values.Any(map=>map.Enabled && map.Edges.Values.Any(c=>c.HasValue && c!=home.SelectedIndex+1));
+        previewButton.Content=sample?"Preview all four edges":"Preview active edges";
+        previewButton.IsEnabled=sample || maps.Values.Any(map=>map.Enabled && map.Edges.Values.Any(c=>c.HasValue && c!=home.SelectedIndex+1));
     }
+    bool SampleArea=>useDisplay.IsOn && edges.Values.All(e=>e.SelectedIndex<=0);
 
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern nint CreateWindowExW(uint ex,string cls,string text,uint style,int x,int y,int w,int h,nint parent,nint menu,nint instance,nint param);
     [DllImport("user32")] static extern bool DestroyWindow(nint hwnd);
@@ -85,12 +86,15 @@ sealed partial class PanelView {
     void ShowPreview(bool explicitRequest){
         fade.Stop();
         int count=0;
+        bool sample=SampleArea;
         var cfg=Snapshot();
         foreach(var m in monitors){
+            // Samples are visual only. Never put them into the switching configuration.
+            if(sample && m!=monitors.ElementAtOrDefault(selected))continue;
             var map=cfg.GetMonitorConfig(m.Id);
-            if(!map.Enabled)continue;
-            foreach(var (side,channel) in map.Edges){
-                if(channel==null || channel==cfg.MyChannel)continue;
+            if(!sample && !map.Enabled)continue;
+            foreach(var side in segments.Keys){
+                if(!sample && (map.Edges.GetValueOrDefault(side) is not int channel || channel==cfg.MyChannel))continue;
                 // A dark backing keeps the bright strip visible on light desktops.
                 foreach(int thickness in new[]{10,6}){
                     var (x,y,w,h)=Bounds(m,side,cfg.BorderActiveZonePct,thickness);

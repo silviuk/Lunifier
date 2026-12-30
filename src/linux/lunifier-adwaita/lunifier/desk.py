@@ -482,7 +482,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.keys.set_sensitive(supported)
         self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if supported else "Enable the Lunifier GNOME extension for shortcuts.")
         self.draw_area()
-        self.preview.set_sensitive(supported and any(ch != here for ch in targets))
+        self.preview.set_sensitive(supported and (self.sample_display() is not None or any(ch != here for ch in targets)))
         allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and supported
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)

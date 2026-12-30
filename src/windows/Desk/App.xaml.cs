@@ -79,7 +79,19 @@ sealed partial class PanelView
         var testScreen=new MonitorInfo{Left=-1920,Top=100,Width=1920,Height=1080,Right=0,Bottom=1180};
         if(Bounds(testScreen,"right",55,6)!=(-6,343,6,594) || Bounds(testScreen,"bottom",55,6)!=(-1488,1174,1056,6))
             throw new Exception("Centered edge geometry");
+        span.Value=40;
+        if(!SampleArea || !previewButton.IsEnabled || enabled.IsEnabled ||
+           segments.Values.Any(s=>s.Visibility!=Visibility.Visible) ||
+           Snapshot().GetMonitorConfig("0").Edges.Values.Any(c=>c.HasValue))
+            throw new Exception("Unassigned edges must be preview-only");
+        if(Environment.GetCommandLineArgs().Contains("--check-overlay")){
+            ShowPreview(true);
+            if(bars.Count!=8)throw new Exception("Missing four-edge sample");
+            ClearPreview();
+        }
         edges["right"].SelectedIndex=2;
+        if(SampleArea || segments.Values.Count(s=>s.Visibility==Visibility.Visible)!=1)
+            throw new Exception("Assigned edge must replace the sample");
         edges["top"].SelectedIndex=3;
         foreach(int pct in new[]{10,100,55}){
             span.Value=pct;
@@ -100,6 +112,8 @@ sealed partial class PanelView
             if(bars.Count!=0)throw new Exception("Preview remained visible");
             span.Value=55;
         }
+        edges["right"].SelectedIndex=edges["top"].SelectedIndex=0;
+        span.Value=40;
         await CheckLayout();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
