@@ -19,7 +19,13 @@ GitHub Actions downloads require a GitHub sign-in. Close older versions before r
 
 - [Windows x64 Preview 7](https://github.com/silviuk/Lunifier/actions/runs/51835433279) · Run Windows-Setup or extract WinUI-x64 and open Lunifier3.exe. Setup downloads .NET 10 Desktop Runtime if it’s missing. Use the portable build for offline installation.
 - [Linux](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · Install one Debian package and run `lunifier3`. On Ubuntu 24.04, you can also extract GNOME.tar.gz and run `python3 -m lunifier.desk` with `python3-gi python3-hid gir1.2-gtk-4.0 gir1.2-adw-1`. Edge detection and global shortcuts need X11. Use channel buttons on Wayland.
-- [Mac](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · The app is unsigned. **Paired mouse or keyboard** checks for a compatible Logitech control interface on directly paired devices. This is experimental. You can also select an existing Bolt or Unifying receiver. macOS may ask for Input Monitoring.
+- [macOS Preview 9 build](https://github.com/silviuk/Lunifier/actions/runs/52829501907) · Once the build succeeds, download **apple-preview** and extract Mac.zip. [Preview 5](https://github.com/silviuk/Lunifier/actions/runs/50994339716) is the older build. The app is unsigned. **Paired mouse or keyboard** checks for a compatible Logitech control interface on directly paired devices. This is experimental. You can also select an existing Bolt or Unifying receiver. macOS may ask for Input Monitoring.
+
+## Using the Mac sidebar
+
+Choose **Dashboard → This Mac** to set your local channel. Open **Screen Edges** to pick a display, assign an edge and preview it. Switching stays on when you change sections. Sleep, a display change or closing the window stops it.
+
+Use the **Channels** menu or press Control–Option–1, 2 or 3 while Lunifier is active. To use the shortcuts from another app, turn on **Global shortcuts** in **Settings**. You can rename channels and choose an appearance there too. Open **Diagnostics** to read or copy the session log.
 
 ## Optional extras
 
