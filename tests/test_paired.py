@@ -78,3 +78,19 @@ def test_adjacent_arrival():
     cursor = Mock()
     CursorManager.position_cursor_at_entry(cursor, "bottom", 1, get_virtual_desktop_bounds([left]))
     cursor.set_cursor_pos.assert_called_once_with(-13,1020)
+
+def test_slow_clipboard_cannot_outlive_handoff(monkeypatch):
+    from lunifier import bt_link
+    link = PairedLink("A", MAC)
+    conn = Mock()
+    conn.getpeername.return_value = (MAC, 5)
+    link._set_active_conn(conn)
+    now = [0.]
+    monkeypatch.setattr(bt_link.time, "monotonic", lambda: now[0])
+    def slow_read():
+        now[0] = 2.01
+        return "too late"
+    assert link.confirm_switch(2, "manual", 0.5, slow_read)
+    now[0] = 1.8
+    link._process_message({"type":"SWITCH_READY", "id":link._pending[1]}, conn)
+    assert conn.sendall.call_count == 1

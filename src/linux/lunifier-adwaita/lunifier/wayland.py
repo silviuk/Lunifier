@@ -25,6 +25,7 @@ class ShellBridge:
         # Only the initial Shell handshake may apply launch preferences.
         self.resume_until = GLib.get_monotonic_time() + 10_000_000 if window.resume.get_active() else 0
         self.motion = 0
+        self.permission = 0
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.token = self.bus.signal_subscribe(SHELL, IFACE, "Event", PATH, None,
             Gio.DBusSignalFlags.NONE, self.event)
@@ -51,6 +52,55 @@ class ShellBridge:
             self.window.link.set_active(False)
             self.window.enabled.set_active(False)
             self.window.update()
+
+    def sharing(self, enable):
+        w = self.window
+        self.permission += 1
+        request, peer = self.permission, w.peer
+        w.share = False
+        if not self.ready:
+            return
+
+        def answered(bus, result):
+            try:
+                allowed, = bus.call_finish(result).unpack()
+            except GLib.Error:
+                allowed = None
+            if (not enable or request != self.permission or w.closed or
+                    peer is not w.peer or not w.copy.get_active()):
+                return
+            if allowed and self.ready and peer and peer.is_connected:
+                w.share = True
+            else:
+                w.copy.set_active(False)
+                if allowed is None:
+                    w.copy.set_subtitle("Update the Lunifier extension, then sign out and back in.")
+
+        self.bus.call(SHELL, PATH, IFACE, "Sharing", GLib.Variant("(b)", (enable,)),
+                      GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NO_AUTO_START, 30000,
+                      None, answered)
+
+    def read_text(self):
+        # Called only by the Bluetooth reader thread after a matching READY.
+        try:
+            result = self.bus.call_sync(SHELL, PATH, IFACE, "ReadText", None,
+                GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 600, None)
+            return result.unpack()[0]
+        except GLib.Error:
+            return None
+
+    def write_text(self, text):
+        def written(bus, result):
+            try:
+                ok, = bus.call_finish(result).unpack()
+            except GLib.Error:
+                ok = False
+            if not ok and self.window.share and not self.window.closed:
+                self.window.info.set_title("GNOME couldn’t update the clipboard.")
+
+        self.bus.call(SHELL, PATH, IFACE, "WriteText", GLib.Variant("(s)", (text,)),
+                      GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NO_AUTO_START, 600,
+                      None, written)
 
     def observe(self, peer):
         if not self.window.closed and peer is self.window.peer and self.ready:

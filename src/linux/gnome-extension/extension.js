@@ -6,6 +6,8 @@ import St from 'gi://St';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as ModalDialog from 'resource:///org/gnome/shell/ui/modalDialog.js';
+import * as Dialog from 'resource:///org/gnome/shell/ui/dialog.js';
 import {Gate} from './gate.js';
 
 const app = 'io.github.silviuk.Lunifier.Preview';
@@ -13,6 +15,9 @@ const path = '/io/github/silviuk/Lunifier/Edges';
 const iface = app + '.Edges';
 const xml = '<node><interface name="' + iface + '">' +
     '<method name="Configure"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
+    '<method name="Sharing"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>' +
+    '<method name="ReadText"><arg type="s" direction="out"/></method>' +
+    '<method name="WriteText"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
     '<signal name="Event"><arg type="s"/><arg type="s"/><arg type="d"/><arg type="u"/></signal>' +
     '</interface></node>';
 
@@ -49,7 +54,10 @@ export default class Lunifier extends Extension {
                 this._gate.leave();
                 this._gate.first = null;
             }
-            if (!c.sync) this._stopMotion();
+            if (!c.sync) {
+                this._stopMotion();
+                this._revoke();
+            }
             if (c.sync && c.observe) this._observe();
             if (c.sync && c.arrival) this._arrive(c.arrival);
             if (c.preview.length) this._preview(c);
@@ -81,6 +89,104 @@ export default class Lunifier extends Extension {
             this._stop();
             invocation.return_dbus_error(iface + '.Invalid', String(error));
         }
+    }
+
+    _revoke() {
+        this._grant = null;
+        this._answer?.(false);
+        this._reading?.cancel();
+    }
+
+    _paired(invocation) {
+        return this._config?.sync && this._owner && invocation.get_sender() === this._owner &&
+            !Main.sessionMode.isLocked;
+    }
+
+    SharingAsync([allow], invocation) {
+        const reply = ok => invocation.return_value(new GLib.Variant('(b)', [ok]));
+        if (!this._owner || invocation.get_sender() !== this._owner)
+            return reply(false);
+        this._revoke();
+        if (!allow || !this._paired(invocation) || Main.actionMode !== Shell.ActionMode.NORMAL)
+            return reply(false);
+
+        // A well-known session bus name alone is not consent to clipboard access.
+        const dialog = new ModalDialog.ModalDialog();
+        dialog.contentLayout.add_child(new Dialog.MessageDialogContent({
+            title: 'Share clipboard text with Lunifier?',
+            description: 'Lunifier can read and replace clipboard text during this Bluetooth session. Text can include passwords. Only allow this if you just enabled sharing.',
+        }));
+        let timer = 0;
+        const answer = ok => {
+            if (this._answer !== answer) return;
+            this._answer = null;
+            if (timer) GLib.Source.remove(timer);
+            if (ok && this._paired(invocation)) this._grant = {};
+            reply(Boolean(this._grant));
+            dialog.close();
+        };
+        this._answer = answer;
+        dialog.setButtons([
+            {label: 'Cancel', action: () => answer(false), key: Clutter.KEY_Escape},
+            {label: 'Allow', action: () => answer(true)},
+        ]);
+        if (!dialog.open()) {
+            answer(false);
+            dialog.destroy();
+            return;
+        }
+        timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 25, () => {
+            timer = 0;
+            answer(false);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _allowed(invocation) {
+        return this._grant && this._paired(invocation) && Main.actionMode === Shell.ActionMode.NORMAL;
+    }
+
+    WriteTextAsync([text], invocation) {
+        const valid = Boolean(this._allowed(invocation) && text.length && text.length <= 4096);
+        if (valid) St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+        invocation.return_value(new GLib.Variant('(b)', [valid]));
+    }
+
+    ReadTextAsync(_args, invocation) {
+        const reply = text => invocation.return_value(new GLib.Variant('(s)', [text]));
+        if (!this._allowed(invocation) || this._reading) return reply('');
+        const selection = global.display.get_selection();
+        const kind = Meta.SelectionType.SELECTION_CLIPBOARD;
+        const formats = selection.get_mimetypes(kind) ?? [];
+        if (formats.some(f => /password|x-kde-passwordmanagerhint|sensitive|concealed/i.test(f)))
+            return reply('');
+        const mime = ['text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain']
+            .find(f => formats.includes(f));
+        if (!mime) return reply('');
+
+        const grant = this._grant;
+        const stream = Gio.MemoryOutputStream.new_resizable();
+        const cancel = new Gio.Cancellable();
+        this._reading = cancel;
+        let timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 450, () => {
+            timer = 0;
+            cancel.cancel();
+            return GLib.SOURCE_REMOVE;
+        });
+        // At most three UTF-8 bytes per UTF-16 code unit, plus one to detect overflow.
+        selection.transfer_async(kind, mime, 12289, stream, cancel, (source, result) => {
+            if (timer) GLib.Source.remove(timer);
+            this._reading = null;
+            let text = '';
+            try {
+                if (source.transfer_finish(result) && !cancel.is_cancelled() &&
+                    grant === this._grant && this._allowed(invocation) && stream.get_data_size() <= 12288) {
+                    stream.close(null);
+                    text = new TextDecoder('utf-8', {fatal: true}).decode(stream.steal_as_bytes().get_data());
+                }
+            } catch { /* Missing owner, invalid text or cancelled transfer. */ }
+            reply(text.length <= 4096 && !text.includes(String.fromCharCode(0)) ? text : '');
+        });
     }
 
     _event(id, side, ratio) {
@@ -163,6 +269,7 @@ export default class Lunifier extends Extension {
     }
 
     _stop() {
+        this._revoke();
         this._clearBars();
         this._stopMotion();
         this._removeTimer();

@@ -229,7 +229,7 @@ cfg = json.loads(PATH.read_text())
 cfg.update(resume=True, monitor_configs={"0":{"enabled":True,"edges":{"right":3}}},
            outputs={}, keys=False)
 PATH.write_text(json.dumps(cfg))
-with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test"}), \
+with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test","LUNIFIER_NO_BTSYNC":"0"}), \
         patch("lunifier.wayland.Gio.bus_watch_name_on_connection", return_value=1), \
         patch("lunifier.wayland.Gio.bus_unwatch_name"), patch.object(ShellBridge, "send"):
     desk = Desk(app)
@@ -241,6 +241,25 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test"}), \
     assert not desk.enabled.get_active()
     bridge.reply(bus, None, bridge.serial)
     assert desk.enabled.get_active()
+    # A pending approval must not carry over to another connection.
+    with patch.object(bridge, "bus", bus), patch.object(bridge, "write_text") as write:
+        desk.peer = Mock(is_connected=True)
+        desk.copy.set_active(True)
+        approve = bus.call.call_args.args[-1]
+        assert not desk.share
+        desk.copy.set_active(False)
+        approve(bus, None)
+        assert not desk.share
+        desk.copy.set_active(True)
+        bus.call.call_args.args[-1](bus, None)
+        assert desk.share
+        desk.receive(desk.peer, "manual", .5, "old", bridge.permission-1)
+        desk.receive(desk.peer, "manual", .5, "a"*4097, bridge.permission)
+        write.assert_not_called()
+        desk.receive(desk.peer, "manual", .5, "new", bridge.permission)
+        write.assert_called_once_with("new")
+        desk.disconnect_peer()
+        assert not desk.share
     bridge.vanished()
     bridge.reply(bus, None, bridge.serial)
     assert not desk.enabled.get_active()

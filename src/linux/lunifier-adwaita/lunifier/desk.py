@@ -18,6 +18,7 @@ from .tray import LunifierTray
 from .shortcuts import Shortcuts
 
 PATH = Path(GLib.get_user_config_dir()) / "lunifier3" / "desk.json"
+WAYLAND_SHARING = "Allow in GNOME for this connection only. Text can include passwords."
 EDGES = ("Left", "Right", "Top", "Bottom")
 
 
@@ -175,7 +176,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.listen.set_subtitle("Turn this on here, then connect from the Mac.")
         self.link = Adw.SwitchRow(title="Connect over Bluetooth")
         self.copy = Adw.SwitchRow(title="Share plain text after switching",
-            subtitle="This can include passwords. Use only with a trusted computer. Turns off on disconnect.")
+            subtitle=WAYLAND_SHARING if self.wayland else
+                     "This can include passwords. Use only with a trusted computer. Turns off on disconnect.")
         handoff = Adw.PreferencesGroup(title="Sharing")
         if not self.no_sync:
             link_page.add(handoff)
@@ -184,7 +186,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         handoff.add(self.copy)
         self.link.connect("notify::active", self.update)
         self.address.connect("changed", self.update)
-        self.copy.connect("notify::active", lambda row, *_: setattr(self, "share", row.get_active()))
+        self.copy.connect("notify::active", self.set_sharing)
         appearance = Adw.PreferencesGroup(title="Appearance")
         page = tab("settings", "Settings", "preferences-system-symbolic")
         page.add(appearance)
@@ -303,6 +305,16 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.present()
         self.ask(self.rows[channel-1], channel)
 
+    def set_sharing(self, row, *_):
+        enable = bool(row.get_active() and self.peer and self.peer.is_connected and not self.closed)
+        if self.wayland:
+            self.share = False
+            if self.bridge:
+                self.copy.set_subtitle(WAYLAND_SHARING)
+                self.bridge.sharing(enable)
+        else:
+            self.share = enable
+
     def disconnect_peer(self):
         old, self.peer = self.peer, None
         self.copy.set_active(False)
@@ -322,9 +334,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         active = valid and self.link.get_active()
         for row in (self.address, self.remote, self.home, self.port, self.host, self.listen):
             row.set_sensitive(not active)
-        self.copy.set_sensitive(bool(active and not self.wayland and self.peer and self.peer.is_connected))
-        if self.wayland:
-            self.copy.set_subtitle("Clipboard sharing is unavailable on Wayland.")
+        self.copy.set_sensitive(bool(active and self.peer and self.peer.is_connected))
         if not active:
             self.disconnect_peer()
             self.link.set_subtitle("Ready to connect" if valid else
@@ -343,10 +353,13 @@ class Desk(Adw.ApplicationWindow, Advanced):
             tracker.start()
             self.tracker = tracker
             peer.movement = lambda: tracker.last_movement
-        peer.on_switch_received = lambda *a: GLib.idle_add(self.receive, peer, *a)
+        def received(edge, ratio, text):
+            permission = self.bridge.permission if self.bridge else None
+            GLib.idle_add(self.receive, peer, edge, ratio, text if self.share else None, permission)
+        peer.on_switch_received = received
         def connected(ok):
             if self.peer is peer:
-                self.copy.set_sensitive(ok and not self.wayland)
+                self.copy.set_sensitive(ok)
                 if not ok:
                     self.copy.set_active(False)
                 role = "Listening" if peer.listen_only or here < other else "Connecting"
@@ -356,7 +369,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         connected(False)
         peer.begin(here, other)
 
-    def receive(self, peer, edge, ratio, text):
+    def receive(self, peer, edge, ratio, text, permission=None):
         if self.peer is not peer or self.closed or not peer.is_connected:
             return False
         side = entry(edge, ratio)
@@ -372,18 +385,30 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 display = get_monitor_for_point(self.monitors, *self.tracker.get_cursor_pos())
                 if display:
                     CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds([display]))
-        if not self.wayland and self.share and safe_text(text):
-            self.get_clipboard().set(text)
+        if self.share and safe_text(text):
+            if self.wayland:
+                if permission == self.bridge.permission:
+                    self.bridge.write_text(text)
+            else:
+                self.get_clipboard().set(text)
         return False
 
     def switch(self, backend, channel, edge="manual", ratio=0.5):
         peer = self.peer
         other = self.remote.get_selected() + 1
-        sharing = self.share and not self.wayland
+        sharing = self.share
+        permission = self.bridge.permission if self.bridge else None
         position = self.align.get_active() and edge != "manual"
         def read():
-            if sharing and self.share and self.peer is peer:
-                return safe_text(ClipboardManager.get_text())
+            if sharing and self.share and self.peer is peer and peer.is_connected:
+                if self.wayland:
+                    if permission != self.bridge.permission:
+                        return None
+                    text = self.bridge.read_text()
+                    if self.share and self.peer is peer and permission == self.bridge.permission:
+                        return safe_text(text)
+                else:
+                    return safe_text(ClipboardManager.get_text())
         def sync():
             try:
                 if self.peer is peer and peer.is_connected:

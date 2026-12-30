@@ -997,8 +997,10 @@ class BluetoothLink:
             if mtype == "SWITCH_READY":
                 self._pending = None
                 _, _, _, edge, ratio, read_clipboard = request
-                self.send_message({"type": "SWITCH_OUT", "id": token, "exit_edge": edge,
-                                   "ratio": ratio, "clipboard": read_clipboard()}, conn)
+                text = read_clipboard()
+                if time.monotonic() < request[2] and conn is self._active_conn:
+                    self.send_message({"type": "SWITCH_OUT", "id": token, "exit_edge": edge,
+                                       "ratio": ratio, "clipboard": text}, conn)
                 return
             if self._ready_token != token:
                 return

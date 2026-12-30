@@ -17,7 +17,7 @@ for variant in standard nosync; do
     fi
     cat > "$root/DEBIAN/control" <<EOF
 Package: lunifier3-preview
-Version: 3.0.0~preview13
+Version: 3.0.0~preview14
 Architecture: all
 Maintainer: silviuk <silviuk@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-gi, python3-hid, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
@@ -42,7 +42,7 @@ Exec=/usr/bin/lunifier3
 Icon=lunifier3
 Categories=Utility;
 EOF
-    file="Lunifier-3-preview13-$variant.deb"
+    file="Lunifier-3-preview14-$variant.deb"
     dpkg-deb --root-owner-group --build "$root" "$file"
     dpkg-deb --info "$file"
     extracted=$(mktemp -d)
