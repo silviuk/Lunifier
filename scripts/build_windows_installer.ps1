@@ -35,6 +35,7 @@ if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
 $setupDir = Join-Path $distDir "$targetDirName-thin"
+if ($Preview3) { $setupDir = Join-Path $distDir "rc1-thin" }
 & $dotnetExe @buildArgs --self-contained false -o $setupDir
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] dotnet publish failed with exit code $LASTEXITCODE" -ForegroundColor Red
@@ -85,7 +86,7 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 $hash = (Get-FileHash $runtime -Algorithm SHA256).Hash
 $defines = @("/DMyAppVersion=$version", "/DSourceDir=$setupDir", "/DRuntimeUrl=$url", "/DRuntimeHash=$hash")
-if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3 Preview") }
+if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3.0 RC1") }
 & $isccExe /Q @defines "/DOutputBaseFilename=$outBase" $issPath
 if ($LASTEXITCODE) { throw 'Setup compilation failed' }
 if ($TestRuntimeDownload) {

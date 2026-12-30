@@ -1,4 +1,4 @@
-# Lunifier 3 previews
+# Lunifier 3.0 RC1 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -15,9 +15,12 @@ New setups rearm after the pointer returns. Turn off **Rearm after the pointer r
 
 Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
-## Linux Preview 14 · Windows and macOS Preview 13
+## Install RC1
 
-[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52846923769). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview14-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
+[Download RC1](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.1). Close any running copy before starting RC1. It uses the 3.x preview settings and keeps your 2.x settings separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
+
+- **Windows x64** — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
+- **Ubuntu 24.04** — In the download folder, run `sudo apt install ./Lunifier-3-rc1-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
 
 ### GNOME Wayland
 
@@ -31,31 +34,15 @@ Connect the computers under **Bluetooth sync**, then turn on **Share plain text 
 
 We tested GNOME Shell 46 in a virtual Wayland session. Later GNOME versions still need checks. Without the extension or on another Wayland desktop, use the channel buttons. X11 works without the extension.
 
-## Earlier previews
-
-GitHub Actions downloads require a GitHub sign-in. Close older versions before running the preview. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) is still the stable release.
-
-- [Windows x64 Preview 7](https://github.com/silviuk/Lunifier/actions/runs/51835433279) · Run Windows-Setup or extract WinUI-x64 and open Lunifier3.exe. Setup downloads .NET 10 Desktop Runtime if it’s missing. Use the portable build for offline installation.
-- [Linux](https://github.com/silviuk/Lunifier/actions/runs/50994339716) · Install one Debian package and run `lunifier3`. On Ubuntu 24.04, you can also extract GNOME.tar.gz and run `python3 -m lunifier.desk` with `python3-gi python3-hid gir1.2-gtk-4.0 gir1.2-adw-1`. Edge detection and global shortcuts need X11. Use channel buttons on Wayland.
-- [macOS Preview 9 build](https://github.com/silviuk/Lunifier/actions/runs/52829501907) · Once the build succeeds, download **apple-preview** and extract Mac.zip. [Preview 5](https://github.com/silviuk/Lunifier/actions/runs/50994339716) is the older build. The app is unsigned. **Paired mouse or keyboard** checks for a compatible Logitech control interface on directly paired devices. This is experimental. You can also select an existing Bolt or Unifying receiver. macOS may ask for Input Monitoring.
-
-## Using the Mac sidebar
-
-Choose **Dashboard → This Mac** to set your local channel. Open **Screen Edges** to pick a display, assign an edge and preview it. If you use a Bluetooth mouse and a keyboard on an existing receiver, choose **All supported Logitech devices** under **Connection**. Check devices first. Use one receiver at a time.
-
-Closing the window keeps Lunifier in the menu bar. Click its display icon to reopen the window, switch channels, start or stop edge switching, disconnect sync or quit. In **Settings → Startup**, choose whether Lunifier opens at login, starts in the menu bar or enables configured edges at launch. Sleep, locking and display changes pause switching and disconnect sync. Review your layout before starting again.
-
-Use the **Channels** menu or press Control–Option–1, 2 or 3 while Lunifier is active. To use the shortcuts from another app, turn on **Global shortcuts** in **Settings**. You can rename channels and choose an appearance there too. Open **Diagnostics** to read or copy the session log.
-
 ## Optional extras
 
-To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
+To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. RC1 stores its settings separately.
 
-**Bluetooth sync** is optional on Windows, macOS, Linux X11 and GNOME Wayland with the extension. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
+**Bluetooth sync** is optional on Windows, Linux X11 and GNOME Wayland with the extension. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
 Enter the other computer’s Bluetooth address and channel on both sides. Use the same port on each, normally 5. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. On arrival, the pointer stays on the display where you moved it. Manual switches leave it in place.
 
-For a Mac, turn on **Listen for a Mac** on the Windows or Linux computer and start sync there first. On the Mac, open **Bluetooth Sync** and turn on **Connect over Bluetooth**. Once connected, either computer can send a handoff. If an established connection drops, the Mac tries to reconnect after 3, 6 and 12 seconds. Turn text sharing back on yourself if you want to share it again. Two Macs can’t connect to each other in this preview.
+Leave **Listen for a Mac** off when connecting Windows and Linux.
 
 Text sharing turns off when you disconnect or quit. It accepts plain text up to 4,096 UTF-16 code units and can include passwords. Use it only with a trusted computer. To hide sync entirely, use `--no-btsync`, the Windows setup option or the Linux nosync package.
 

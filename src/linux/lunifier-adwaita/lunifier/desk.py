@@ -1,4 +1,4 @@
-"""Lunifier 3 preview. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC1. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -27,7 +27,7 @@ from .advanced import Advanced, action
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC1", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None

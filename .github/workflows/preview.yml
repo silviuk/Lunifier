@@ -1,4 +1,4 @@
-name: Lunifier 3 preview
+name: Lunifier 3 desktop checks
 on:
   push:
     branches: ['3.0']
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   apple:
-    if: "!contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[desktop only]')"
+    if: contains(github.event.head_commit.message, '[apple only]')
     runs-on: macos-26
     defaults:
       run:
@@ -81,23 +81,23 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-preview13
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.1
           $dest = "$env:RUNNER_TEMP\desk3"
-          $setup = Start-Process dist/Lunifier-Setup-3.0.0-preview13.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
+          $setup = Start-Process dist/Lunifier-Setup-3.0.0-rc.1.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed $($setup.ExitCode)" }
           $check = Start-Process "$dest/Lunifier3.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode) { throw "Installed preview failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-preview13.exe
+          path: dist/Lunifier-Setup-3.0.0-rc.1.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.13.0 -SourceAppDir "$PWD/preview" -OutputName Preview13.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.15.0 -SourceAppDir "$PWD/preview" -OutputName RC1.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/Preview13.msix
+          path: dist/RC1.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

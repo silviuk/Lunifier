@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3 · Preview" };
+        window = new Window { Title = "Lunifier 3.0 RC1" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         int width=Math.Min((int)(940*scale),area.Width);
@@ -205,7 +205,7 @@ sealed partial class PanelView
                     MatchDisplays();
                 }
             }
-        } catch {status.Text="Couldn’t load the preview settings.";}
+        } catch {status.Text="Couldn’t load your settings.";}
         Rename();
         foreach(var name in names)name.RegisterPropertyChangedCallback(TextBox.TextProperty,(_,_)=>{Rename(); Save();});
         confirm.Toggled+=(_,_)=>Save();
