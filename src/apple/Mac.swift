@@ -104,7 +104,7 @@ struct EdgeSettings: View {
     @AppStorage("knock") var twice=false
     @AppStorage("interval") var interval=1000.0
     @AppStorage("repeat") var repeatSwitch=false
-    @State private var selected=""
+    @Binding var selected: String
 
     private var id:String { selected.isEmpty ? monitor.screens.first.map(EdgeMonitor.id) ?? "" : selected }
     private var layout:Binding<Layout> {
@@ -126,35 +126,33 @@ struct EdgeSettings: View {
                 }
             })).disabled(!ready || model.busy)
             if home==0 { Text("Choose this Mac’s channel first.").foregroundStyle(.secondary) }
-            DisclosureGroup("Displays and timing") {
-                Picker("Display",selection:Binding(get:{id},set:{selected=$0})) {
-                    ForEach(monitor.screens,id:\.self) { screen in Text(screen.localizedName).tag(EdgeMonitor.id(screen)) }
-                }
-                Toggle("Use this display",isOn:layout.enabled)
-                ForEach(0..<4,id:\.self) { edge in
-                    Picker(["Left","Right","Top","Bottom"][edge],selection:layout.channels[edge]) {
-                        Text("Off").tag(0)
-                        ForEach(1...3,id:\.self) { ch in
-                            Text(ch==home ? "This Mac · inactive" : "Channel \(ch)").tag(ch).disabled(ch==home)
-                        }
-                    }.disabled(!layout.wrappedValue.enabled)
-                }
-                Button("Preview active edges") { monitor.preview(home:home,span:span) }.disabled(!ready)
-                Slider(value:$span,in:10...100,step:5) { Text("Active center · \(Int(span))%") }
-                Slider(value:$dwell,in:50...1500,step:25) { Text("Delay · \(Int(dwell)) ms") }
-                Slider(value:$cooldown,in:200...5000,step:100) { Text("Cooldown · \(Int(cooldown)) ms") }
-                Toggle("Require two separate touches",isOn:$twice)
-                if twice { Slider(value:$interval,in:200...5000,step:100) { Text("Second touch · \(Int(interval)) ms") } }
-                Toggle("Rearm after the pointer returns",isOn:$repeatSwitch)
-                Text("An active edge sends immediately. Turn off switching to change the layout.").foregroundStyle(.secondary)
-            }.disabled(monitor.armed || model.busy)
+            else if !ready { Text("Assign an edge to another channel to start switching.").foregroundStyle(.secondary) }
+            if monitor.armed { Text("Turn off switching to change the layout.").foregroundStyle(.secondary) }
+            Toggle("Rearm after the pointer returns", isOn: $repeatSwitch)
+                .disabled(monitor.armed || model.busy)
         }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)) { _ in
-            monitor.stop()
-            monitor.screens=NSScreen.screens
-            selected=""
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for:NSWorkspace.willSleepNotification)) { _ in monitor.stop() }
+        Section("Display Layout") {
+            Picker("Display",selection:Binding(get:{id},set:{selected=$0})) {
+                ForEach(monitor.screens,id:\.self) { screen in Text(screen.localizedName).tag(EdgeMonitor.id(screen)) }
+            }
+            Toggle("Use this display",isOn:layout.enabled)
+            ForEach(0..<4,id:\.self) { edge in
+                Picker(["Left","Right","Top","Bottom"][edge],selection:layout.channels[edge]) {
+                    Text("Off").tag(0)
+                    ForEach(1...3,id:\.self) { ch in
+                        Text(ch==home ? "This Mac · inactive" : "Channel \(ch)").tag(ch).disabled(ch==home)
+                    }
+                }.disabled(!layout.wrappedValue.enabled)
+            }
+            Button("Preview active edges") { monitor.preview(home:home,span:span) }.disabled(!ready)
+        }.disabled(monitor.armed || model.busy)
+        Section("Timing") {
+            Slider(value:$span,in:10...100,step:5) { Text("Active center · \(Int(span))%") }
+            Slider(value:$dwell,in:50...1500,step:25) { Text("Delay · \(Int(dwell)) ms") }
+            Slider(value:$cooldown,in:200...5000,step:100) { Text("Cooldown · \(Int(cooldown)) ms") }
+            Toggle("Require two separate touches",isOn:$twice)
+            if twice { Slider(value:$interval,in:200...5000,step:100) { Text("Second touch · \(Int(interval)) ms") } }
+        }.disabled(monitor.armed || model.busy)
     }
 }
 

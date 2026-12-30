@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 @MainActor final class Switcher: ObservableObject {
     @Published var history=[String]()
     @Published var logging=UserDefaults.standard.object(forKey:"logging") as? Bool ?? true {
@@ -55,9 +56,21 @@ import SwiftUI
 
 @main struct LunifierApp: App {
     @StateObject private var control=Switcher()
+    @AppStorage("home") private var home = 0
     var body: some Scene {
         Window("Lunifier",id:"desk") {
-            DeskView(control:control).frame(minWidth:440,minHeight:540)
+            DeskView(control:control).frame(minWidth:540,minHeight:440)
+        }
+        .defaultSize(width: 880, height: 680)
+        .windowResizability(.contentMinSize)
+        .commands {
+            CommandMenu("Channels") {
+                ForEach(1...3, id: \.self) { i in
+                    Button("Switch to Channel \(i)…") { control.request = i }
+                        .keyboardShortcut(KeyEquivalent(Character(String(i))), modifiers: [.control, .option])
+                        .disabled(control.busy || i == home)
+                }
+            }
         }
         MenuBarExtra("Lunifier", systemImage:"display.2") { Tray(control:control, monitor:control.monitor) }
     }
@@ -83,7 +96,26 @@ struct Tray: View {
     }
 }
 
+enum Pane: String, CaseIterable, Identifiable {
+    case dashboard = "Dashboard"
+    case edges = "Screen Edges"
+    case settings = "Settings"
+    case diagnostics = "Diagnostics"
+
+    var id: Self { self }
+    var symbol: String {
+        switch self {
+        case .dashboard: "rectangle.grid.2x2"
+        case .edges: "display.2"
+        case .settings: "gearshape"
+        case .diagnostics: "waveform.path.ecg"
+        }
+    }
+}
+
 struct DeskView: View {
+    @State private var selection: Pane? = .dashboard
+    @State private var displayID = ""
     @AppStorage("appearance") private var theme = 0
     @AppStorage("home") private var home=0
     @AppStorage("label1") private var first=""
@@ -112,50 +144,67 @@ struct DeskView: View {
         control.receiver(pending)
     }
     private var connection: some View {
-        Section {
-                Picker("Connection",selection:$control.family) {
-                    Text("Paired mouse or keyboard").tag(3)
-                    Text("Any receiver").tag(0)
-                    Text("Bolt").tag(1)
-                    Text("Unifying").tag(2)
-                }
-                if control.family != 3 {
-                Picker("Receiver slot",selection:$control.slot) {
+        Section("Devices") {
+            Picker("Connection", selection: $control.family) {
+                Text("Paired mouse or keyboard").tag(3)
+                Text("Any receiver").tag(0)
+                Text("Bolt").tag(1)
+                Text("Unifying").tag(2)
+            }
+            if control.family != 3 {
+                Picker("Receiver slot", selection: $control.slot) {
                     Text("All verified slots").tag(0)
-                    ForEach(1...6,id:\.self) { Text("Slot \($0)").tag($0) }
+                    ForEach(1...6, id: \.self) { Text("Slot \($0)").tag($0) }
                 }
-                }
-                Picker("This Mac",selection:$home) {
-                    Text("Unset").tag(0)
-                    ForEach(1...3,id:\.self) { Text(title($0)).tag($0) }
-                }
-                Button("Check devices") { control.receiver(0) }
-        } header: { Text("Devices") } footer: {
-            Text("Switch locally using the channels on your mouse or keyboard.")
+            }
+            HStack {
+                if control.busy { ProgressView().controlSize(.small) }
+                Text(control.status).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button("Check Devices") { control.receiver(0) }
+            }
         }.disabled(control.busy || control.armed)
     }
+
     private var channels: some View {
-        Section("Your desk") {
-            ForEach(1...3,id:\.self) { i in
-                Button { ask(i) } label: {
+        Section("Easy-Switch") {
+            Picker("This Mac", selection: $home) {
+                Text("Choose a channel").tag(0)
+                ForEach(1...3, id: \.self) { Text(title($0)).tag($0) }
+            }.disabled(control.busy || control.armed)
+            ForEach(1...3, id: \.self) { i in
+                if i == home {
                     HStack {
-                        Image(systemName:"display")
-                        Text(title(i)).font(.headline)
+                        Label(title(i), systemImage: "desktopcomputer").fontWeight(.medium)
                         Spacer()
-                        if i==home { Text("This Mac") }
-                        else { Image(systemName:"arrow.right").accessibilityHidden(true) }
-                    }.padding(.vertical,9).contentShape(Rectangle())
-                }.disabled(!allowed(i)).keyboardShortcut(KeyEquivalent(Character(String(i))),modifiers:[.control,.option])
+                        Label("This Mac", systemImage: "checkmark.circle.fill")
+                    }.foregroundStyle(Color.accentColor).padding(.vertical, 5)
+                } else {
+                    Button { ask(i) } label: {
+                        HStack {
+                            Label(title(i), systemImage: "display")
+                            Spacer()
+                            Label("Switch", systemImage: "arrow.right.circle").foregroundStyle(Color.accentColor)
+                        }.padding(.vertical, 5).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(!allowed(i))
+                }
             }
-            if control.busy { ProgressView() }
-            Label(control.status,systemImage:"info.circle")
-                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Button { selection = .edges } label: {
+                HStack {
+                    Label("Screen Edges", systemImage: Pane.edges.symbol)
+                    Spacer()
+                    Text(control.armed ? "On" : "Off").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
         }
     }
+
     private var preferences: some View {
-        Section {
+        Section("General") {
             LoginSetting(model:control)
-            Toggle("Global shortcuts · Control + Option + 1, 2, 3",isOn:Binding(get:{ control.globalKeys },set:{ enable in
+            Toggle("Global shortcuts (⌃⌥1, 2, 3)",isOn:Binding(get:{ control.globalKeys },set:{ enable in
                 let model=control
                 let show=open
                 model.monitor.setKeys(enable) { channel in
@@ -171,40 +220,115 @@ struct DeskView: View {
                 Text("Light").tag(1)
                 Text("Dark").tag(2)
             }
-            DisclosureGroup("Channel names") {
-                TextField("Channel 1",text:$first)
-                TextField("Channel 2",text:$second)
-                TextField("Channel 3",text:$third)
-            }
-            DisclosureGroup("Diagnostics") {
-                Toggle("Record this session",isOn:$control.logging)
-                Button("Copy log") {
-                    let text=control.history.joined(separator:"\n")
+        }
+        Section("Channel Names") {
+            TextField("Channel 1", text: $first, prompt: Text("Optional"))
+            TextField("Channel 2", text: $second, prompt: Text("Optional"))
+            TextField("Channel 3", text: $third, prompt: Text("Optional"))
+        }
+        Text(control.status).foregroundStyle(.secondary)
+    }
+
+    private var diagnostics: some View {
+        Section("Activity Log") {
+            Toggle("Record this session", isOn: $control.logging)
+            HStack {
+                Button("Copy Log") {
+                    let text = control.history.joined(separator: "\n")
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(text,forType:.string)
-                }.disabled(control.history.isEmpty)
-                Button("Clear") { control.history=[] }
-                ForEach(Array(control.history.enumerated()),id:\.offset) { line in Text(line.element).font(.caption.monospaced()) }
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                Button("Clear") { control.history.removeAll() }
+            }.disabled(control.history.isEmpty)
+            if control.history.isEmpty {
+                Text("No activity yet. Check your devices on the dashboard to get started.")
+                    .foregroundStyle(.secondary)
             }
-            Link("Lunifier 3 · Preview 5 · GitHub and support",destination:URL(string:"https://github.com/silviuk/Lunifier")!)
+            ForEach(Array(control.history.enumerated()), id: \.offset) { line in
+                Text(line.element).font(.caption.monospaced()).textSelection(.enabled)
+            }
+        }
+        Section("About") {
+            LabeledContent("Lunifier", value: "3.0 Preview 9")
+            Link("GitHub and Support", destination: URL(string:"https://github.com/silviuk/Lunifier")!)
         }
     }
-    var body: some View {
-        NavigationStack {
-            Form {
-                connection
-                channels
-                EdgeSettings(model:control,monitor:control.monitor,home:home)
-                preferences
-            }.formStyle(.grouped).navigationTitle("Lunifier")
-            .confirmationDialog("Switch to "+title(pending)+"?",isPresented:$asking,titleVisibility:.visible) {
-                Button("Switch to "+title(pending)) { confirm() }
-                Button("Cancel",role:.cancel) {}
-            } message: { Text(control.destination()) }
-            .onDisappear { control.monitor.stop() }
-            .onChange(of:control.request,initial:true) { _,i in
-                if i>0 { control.request=0; ask(i) }
+
+    #if DEBUG
+    @MainActor private func capturePages(_ folder: String) async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
+              let view = window.contentView else { exit(2) }
+        let output = URL(fileURLWithPath: folder, isDirectory: true)
+        for width in [880, 600] {
+            window.setContentSize(NSSize(width: CGFloat(width), height: 660))
+            for item in Pane.allCases {
+                selection = item
+                try? await Task.sleep(for: .milliseconds(500))
+                view.layoutSubtreeIfNeeded()
+                guard pane == item, view.bounds.width >= 530,
+                      let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(3) }
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(4) }
+                do {
+                    try png.write(to: output.appendingPathComponent("\(item)-\(width).png"))
+                } catch { exit(5) }
             }
-        }.preferredColorScheme(theme==0 ? nil : (theme==1 ? .light : .dark))
+        }
+        exit(0)
+    }
+    #endif
+
+    private var pane: Pane { selection ?? .dashboard }
+
+    var body: some View {
+        NavigationSplitView {
+            List(Pane.allCases, selection: $selection) { item in
+                Label(item.rawValue, systemImage: item.symbol).tag(item)
+            }
+            .listStyle(.sidebar)
+            .navigationTitle("Lunifier")
+            .navigationSplitViewColumnWidth(min: 154, ideal: 190, max: 250)
+        } detail: {
+            Form {
+                switch pane {
+                case .dashboard:
+                    channels
+                    connection
+                case .edges:
+                    EdgeSettings(model: control, monitor: control.monitor, home: home, selected: $displayID)
+                case .settings: preferences
+                case .diagnostics: diagnostics
+                }
+            }
+            .formStyle(.grouped)
+            .id(pane)
+            .navigationTitle(pane.rawValue)
+            .frame(minWidth: 380)
+        }
+        #if DEBUG
+        .task {
+            if let folder = ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] {
+                await capturePages(folder)
+            }
+        }
+        #endif
+        .preferredColorScheme(theme == 0 ? nil : (theme == 1 ? .light : .dark))
+        .confirmationDialog("Switch to "+title(pending)+"?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Switch to "+title(pending)) { confirm() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(control.destination()) }
+        .onDisappear { control.monitor.stop() }
+        .onChange(of: control.request, initial: true) { _, i in
+            if i > 0 { control.request = 0; ask(i) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            control.monitor.stop()
+            control.monitor.screens = NSScreen.screens
+            displayID = ""
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
+            control.monitor.stop()
+        }
     }
 }
