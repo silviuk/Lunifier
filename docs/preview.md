@@ -15,13 +15,15 @@ New setups rearm after the pointer returns. Turn off **Rearm after the pointer r
 
 Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
-## Preview 12
+## Preview 13
 
-[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52840550588). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview12-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
+[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52844979157). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview13-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
 
 ### GNOME Wayland
 
 Both Ubuntu packages include a small GNOME Shell extension. Sign out and back in after installing, then enable **Lunifier** in Extensions or run `gnome-extensions enable lunifier@silviuk.github.io`. Open `lunifier3`, choose an edge and try **Preview active edges**. You can also enable Ctrl+Alt+1, 2 and 3. If you use the tarball, install the separate extension ZIP first with `gnome-extensions install lunifier@silviuk.github.io.zip`.
+
+If you want edges ready at sign-in, choose **Launch at sign-in** and **Enable configured edges on launch**. Lunifier waits up to ten seconds for the extension. If you enable the extension later or change displays, check your layout and turn edges on again.
 
 We tested GNOME Shell 46 in a virtual Wayland session. Later GNOME versions still need checks. Without the extension or on another Wayland desktop, use the channel buttons. X11 works without the extension.
 
@@ -35,7 +37,9 @@ GitHub Actions downloads require a GitHub sign-in. Close older versions before r
 
 ## Using the Mac sidebar
 
-Choose **Dashboard → This Mac** to set your local channel. Open **Screen Edges** to pick a display, assign an edge and preview it. Switching stays on when you change sections. Sleep, a display change or closing the window stops it.
+Choose **Dashboard → This Mac** to set your local channel. Open **Screen Edges** to pick a display, assign an edge and preview it. If you use a Bluetooth mouse and a keyboard on an existing receiver, choose **All supported Logitech devices** under **Connection**. Check devices first. Use one receiver at a time.
+
+Closing the window keeps Lunifier in the menu bar. Click its display icon to reopen the window, switch channels, start or stop edge switching, disconnect sync or quit. In **Settings → Startup**, choose whether Lunifier opens at login, starts in the menu bar or enables configured edges at launch. Sleep, locking and display changes pause switching and disconnect sync. Review your layout before starting again.
 
 Use the **Channels** menu or press Control–Option–1, 2 or 3 while Lunifier is active. To use the shortcuts from another app, turn on **Global shortcuts** in **Settings**. You can rename channels and choose an appearance there too. Open **Diagnostics** to read or copy the session log.
 
@@ -45,9 +49,9 @@ To import your 2.x layout and timing, open **Settings → Startup** on Windows o
 
 **Bluetooth sync** is optional on Windows, macOS, Linux X11 and GNOME Wayland with the extension. Wayland supports pointer position only. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
-Enter the other computer’s Bluetooth address and channel on both sides. Use the same port on each, normally 5. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. Manual switches leave the pointer in place.
+Enter the other computer’s Bluetooth address and channel on both sides. Use the same port on each, normally 5. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. On arrival, the pointer stays on the display where you moved it. Manual switches leave it in place.
 
-For a Mac, turn on **Listen for a Mac** on the Windows or Linux computer and start sync there first. On the Mac, open **Bluetooth Sync** and turn on **Connect over Bluetooth**. Once connected, either computer can send a handoff. Two Macs can’t connect to each other in this preview.
+For a Mac, turn on **Listen for a Mac** on the Windows or Linux computer and start sync there first. On the Mac, open **Bluetooth Sync** and turn on **Connect over Bluetooth**. Once connected, either computer can send a handoff. If an established connection drops, the Mac tries to reconnect after 3, 6 and 12 seconds. Turn text sharing back on yourself if you want to share it again. Two Macs can’t connect to each other in this preview.
 
 Text sharing turns off when you disconnect or quit. It accepts plain text up to 4,096 UTF-16 code units and can include passwords. Use it only with a trusted computer. To hide sync entirely, use `--no-btsync`, the Windows setup option or the Linux nosync package.
 
