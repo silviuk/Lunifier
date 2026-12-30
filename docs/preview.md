@@ -15,9 +15,15 @@ New setups rearm after the pointer returns. Turn off **Rearm after the pointer r
 
 Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
-## Combined Preview 11
+## Preview 12
 
-[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52837310359). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview11-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
+[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52840550588). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview12-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
+
+### GNOME Wayland
+
+Both Ubuntu packages include a small GNOME Shell extension. Sign out and back in after installing, then enable **Lunifier** in Extensions or run `gnome-extensions enable lunifier@silviuk.github.io`. Open `lunifier3`, choose an edge and try **Preview active edges**. You can also enable Ctrl+Alt+1, 2 and 3. If you use the tarball, install the separate extension ZIP first with `gnome-extensions install lunifier@silviuk.github.io.zip`.
+
+We tested GNOME Shell 46 in a virtual Wayland session. Later GNOME versions still need checks. Without the extension or on another Wayland desktop, use the channel buttons. X11 works without the extension.
 
 ## Earlier previews
 
@@ -37,11 +43,13 @@ Use the **Channels** menu or press Control–Option–1, 2 or 3 while Lunifier i
 
 To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
 
-**Bluetooth sync** is optional on Windows and Linux X11. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
+**Bluetooth sync** is optional on Windows, macOS, Linux X11 and GNOME Wayland with the extension. Wayland supports pointer position only. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
 Enter the other computer’s Bluetooth address and channel on both sides. Use the same port on each, normally 5. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. Manual switches leave the pointer in place.
 
-Text sharing resets when you quit. It accepts plain text up to 4,096 characters and can include passwords. Use it only with a trusted computer. To hide sync entirely, use `--no-btsync`, the Windows setup option or the Linux nosync package.
+For a Mac, turn on **Listen for a Mac** on the Windows or Linux computer and start sync there first. On the Mac, open **Bluetooth Sync** and turn on **Connect over Bluetooth**. Once connected, either computer can send a handoff. Two Macs can’t connect to each other in this preview.
+
+Text sharing turns off when you disconnect or quit. It accepts plain text up to 4,096 UTF-16 code units and can include passwords. Use it only with a trusted computer. To hide sync entirely, use `--no-btsync`, the Windows setup option or the Linux nosync package.
 
 ## Testing limits
 
