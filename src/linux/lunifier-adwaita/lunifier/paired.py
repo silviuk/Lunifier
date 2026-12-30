@@ -8,13 +8,22 @@ import time
 from .bt_link import BluetoothLink
 
 
+def normalize_peer(address):
+    return address.strip().replace("-", ":").upper()
+
+
 def valid_peer(address):
     return bool(isinstance(address, str) and re.fullmatch(r"(?:[a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}", address)
                 and address.upper() not in ("00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF"))
 
 
 def safe_text(value):
-    return value if isinstance(value, str) and 0 < len(value) <= 4096 and "\x00" not in value else None
+    if not isinstance(value, str) or not 0 < len(value) <= 4096 or "\x00" in value:
+        return None
+    try:
+        return value if len(value.encode("utf-16-le")) <= 8192 else None
+    except UnicodeError:
+        return None
 
 
 def entry(edge, ratio):
@@ -26,13 +35,18 @@ def entry(edge, ratio):
 
 
 class PairedLink(BluetoothLink):
+    def _await_motion(self, request, baseline):
+        if getattr(self, "observe", None):
+            self.observe()
+        super()._await_motion(request, baseline)
+
     def begin(self, home, remote):
         if not valid_peer(self.peer_mac) or home not in (1,2,3) or remote not in (1,2,3) or home == remote:
             raise ValueError("Choose two different channels and a Bluetooth address.")
         self.local_channel = home
         self.done = threading.Event()
         self._running = True
-        threading.Thread(target=self._serve, args=(home < remote,), daemon=True).start()
+        threading.Thread(target=self._serve, args=(getattr(self, "listen_only", False) or home < remote,), daemon=True).start()
 
     def stop(self):
         self.done.set()
@@ -88,6 +102,8 @@ class PairedLink(BluetoothLink):
                         return
                     msg = json.loads(line.decode("utf-8"))
                     if isinstance(msg, dict) and msg.get("type") in ("SWITCH_OUT", "SWITCH_READY", "SWITCH_PROBE"):
+                        if not isinstance(msg.get("id"), str) or not re.fullmatch("[0-9a-fA-F]{32}", msg["id"]):
+                            continue
                         if msg["type"] == "SWITCH_OUT" and not entry(msg.get("exit_edge"), msg.get("ratio")):
                             continue
                         if msg["type"] == "SWITCH_PROBE":

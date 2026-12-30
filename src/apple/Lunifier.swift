@@ -41,6 +41,7 @@ private final class ScanReport {
     func destination() -> String {
         (family==3 || slot==0 ? "All verified devices" : "Slot \(slot)")+" · Use the physical buttons to return."
     }
+    let sync = SyncLink()
     let monitor=EdgeMonitor()
     @Published var request=0
     @Published var globalKeys=false
@@ -52,14 +53,18 @@ private final class ScanReport {
     }
     init() { UserDefaults.standard.removeObject(forKey:"kvm"); monitor.$armed.assign(to:&$armed); monitor.$shortcuts.assign(to:&$globalKeys) }
     @Published var busy = false
-    func receiver(_ channel: Int) {
+    func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5) {
         guard !busy, (0...3).contains(channel) else { return }
         busy = true
         monitor.paused = true
+        let session = sync.generation, share = sync.share
         status = "Checking devices…"
         Task {
             let filter=Int32(family), selected=Int32(slot)
             let (count, rows) = await Task.detached { ScanReport.run(Int32(channel),filter,selected) }.value
+            if channel > 0 && count > 0 && sync.generation == session {
+                sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
+            }
             devices = rows
             if count<=0 && channel != 0 { monitor.stop() }
             monitor.paused = false
@@ -125,8 +130,14 @@ struct Tray: View {
 }
 
 enum Pane: String, CaseIterable, Identifiable {
+    static var visible: [Pane] {
+        let hide = CommandLine.arguments.contains("--no-btsync") ||
+            ProcessInfo.processInfo.environment["LUNIFIER_NO_BTSYNC"] == "1"
+        return allCases.filter { !hide || $0 != .sync }
+    }
     case dashboard = "Dashboard"
     case edges = "Screen Edges"
+    case sync = "Bluetooth Sync"
     case settings = "Settings"
     case diagnostics = "Diagnostics"
 
@@ -135,6 +146,7 @@ enum Pane: String, CaseIterable, Identifiable {
         switch self {
         case .dashboard: "rectangle.grid.2x2"
         case .edges: "display.2"
+        case .sync: "antenna.radiowaves.left.and.right"
         case .settings: "gearshape"
         case .diagnostics: "waveform.path.ecg"
         }
@@ -291,7 +303,7 @@ struct DeskView: View {
             }
         }
         Section("About") {
-            LabeledContent("Lunifier", value: "3.0 Preview 11")
+            LabeledContent("Lunifier", value: "3.0 Preview 12")
             Link("GitHub and Support", destination: URL(string:"https://github.com/silviuk/Lunifier")!)
         }
     }
@@ -304,7 +316,7 @@ struct DeskView: View {
         let output = URL(fileURLWithPath: folder, isDirectory: true)
         for width in [880, 600] {
             window.setContentSize(NSSize(width: CGFloat(width), height: 660))
-            for item in Pane.allCases {
+            for item in Pane.visible {
                 selection = item
                 try? await Task.sleep(for: .milliseconds(500))
                 view.layoutSubtreeIfNeeded()
@@ -325,7 +337,7 @@ struct DeskView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(Pane.allCases, selection: $selection) { item in
+            List(Pane.visible, selection: $selection) { item in
                 Label(item.rawValue, systemImage: item.symbol).tag(item)
             }
             .listStyle(.sidebar)
@@ -339,6 +351,7 @@ struct DeskView: View {
                     connection
                 case .edges:
                     EdgeSettings(model: control, monitor: control.monitor, home: home, names: (1...3).map(title), selected: $displayID)
+                case .sync: SyncSettings(link:control.sync, home:home, names:(1...3).map(title))
                 case .settings: preferences
                 case .diagnostics: diagnostics
                 }
@@ -360,16 +373,19 @@ struct DeskView: View {
             Button("Switch to "+title(pending)) { confirm() }
             Button("Cancel", role: .cancel) {}
         } message: { Text(control.destination()) }
-        .onAppear { if keysEnabled && !control.monitor.shortcuts { configureKeys(true) } }
+        .onChange(of:home) { _,_ in control.sync.stop() }
+        .onAppear { control.sync.suppressEdges = { [weak monitor = control.monitor] in monitor?.guardArrival() }; if keysEnabled && !control.monitor.shortcuts { configureKeys(true) } }
         .onChange(of: asking) { _, visible in
             if !visible && !control.busy { control.monitor.paused = false }
         }
-        .onDisappear { control.monitor.stop(); control.monitor.paused = false }
+        .onDisappear { control.sync.stop(); control.monitor.stop(); control.monitor.paused = false }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
             control.monitor.stop()
+            control.sync.stop()
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
             control.monitor.stop()
+            control.sync.stop()
         }
         .onChange(of: control.request, initial: true) { _, i in
             if i > 0 { control.request = 0; ask(i) }
@@ -381,6 +397,7 @@ struct DeskView: View {
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
             control.monitor.stop()
+            control.sync.stop()
         }
     }
 }

@@ -63,6 +63,7 @@ sealed partial class PanelView {
     }
     void RefreshDisplays(){
         if(closed || loading)return;
+        linkToggle.IsOn=false;
         enabled.IsOn=false;
         Stop();
         RememberDisplays();
@@ -200,7 +201,7 @@ sealed partial class PanelView {
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 Preview 11 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 Preview 12 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

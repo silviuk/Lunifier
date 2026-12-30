@@ -8,7 +8,7 @@ public partial class BluetoothPeer
 {
     // One fixed role per pair prevents simultaneous outgoing connections.
     // Only the existing handoff messages are accepted on this link.
-    public void StartPaired(int remoteChannel)
+    public void StartPaired(int remoteChannel,bool listenOnly=false)
     {
         if (_running || remoteChannel is < 1 or > 3 || LocalChannel is < 1 or > 3 ||
             remoteChannel==LocalChannel || BluetoothEndPoint.ParseMac(PeerAddress)==0)
@@ -22,7 +22,7 @@ public partial class BluetoothPeer
                     if (!_running) break;
                     socket.SetSocketOption((SocketOptionLevel)3,unchecked((SocketOptionName)0x80000001),1);
                     socket.SetSocketOption((SocketOptionLevel)3,(SocketOptionName)2,1);
-                    if (LocalChannel < remoteChannel) {
+                    if (listenOnly || LocalChannel < remoteChannel) {
                         socket.Bind(new BluetoothEndPoint(0,RfcommPort));
                         socket.Listen(1);
                         using var incoming=socket.Accept();
@@ -60,6 +60,7 @@ public partial class BluetoothPeer
             }
             using var doc=JsonDocument.Parse(line.ToString(),new JsonDocumentOptions { MaxDepth=4 });
             line.Clear();
+            if(!doc.RootElement.TryGetProperty("id",out var token) || token.GetString() is not {Length:32} id || !id.All(Uri.IsHexDigit))continue;
             if(doc.RootElement.TryGetProperty("type",out var type) &&
                 type.GetString() is "SWITCH_PROBE" or "SWITCH_READY" or "SWITCH_OUT")
             {

@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const source = readFileSync(new URL('../src/linux/gnome-extension/gate.js', import.meta.url));
+const {Gate} = await import('data:text/javascript;base64,' + source.toString('base64'));
+const c = {delay:350, cooldown:500, twice:false, interval:800, span:50,
+    outputs:[{id:'1',x:-1000,y:0,w:1000,h:800,sides:['left','right','top','bottom']}]};
+for (const [x,y,side] of [[-1000,400,'left'],[-1,400,'right'],[-500,0,'top'],[-500,799,'bottom']]) {
+    const gate = new Gate();
+    const at = now => gate.sample(c,x,y,now);
+    assert.equal(at(0),null);
+    assert.equal(at(349),null);
+    assert.deepEqual(at(350),['1',side,0.5]);
+    assert.equal(at(1900),null);
+    gate.sample(c,-500,400,2000);
+    assert.equal(at(2400),null);
+    assert.equal(at(2600),null);
+    assert.deepEqual(at(3000),['1',side,0.5]);
+}
+const gate = new Gate();
+c.twice = true;
+for (const time of [0,200,500]) assert.equal(gate.sample(c,-1,50,time),null);
+for (const time of [800,950,1300]) assert.equal(gate.sample(c,-1,400,time),null);
+gate.sample(c,-50,400,1400);
+gate.sample(c,-1,400,1450);
+assert.deepEqual(gate.sample(c,-1,400,1600),['1','right',0.5]);
+console.log("Wayland sides, ratio, dwell, cooldown, rearm and double touch passed");

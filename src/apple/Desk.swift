@@ -47,6 +47,13 @@ struct EdgeGate {
         }
         return nil
     }
+    mutating func suppress(until time: Double) {
+        until = time
+        parked = nil
+        held = nil
+        first = nil
+        leave = false
+    }
     mutating func sample(_ contact: Contact?, at point: CGPoint, now: Double) -> Int? {
         if let position=parked {
             if hypot(point.x-position.x,point.y-position.y)>50 {

@@ -5,7 +5,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: 3.0.0
-    CURRENT_PROJECT_VERSION: 11
+    CURRENT_PROJECT_VERSION: 12
     GENERATE_INFOPLIST_FILE: YES
     PRODUCT_BUNDLE_IDENTIFIER: io.github.silviuk.Lunifier
 targets:
@@ -13,11 +13,14 @@ targets:
     type: application
     platform: macOS
     deploymentTarget: "14.0"
-    sources: [Desk.swift, Lunifier.swift, Mac.swift, Receiver.c, Receiver.h]
+    sources: [Desk.swift, Lunifier.swift, Mac.swift, Receiver.c, Receiver.h, Radio.m, Radio.h, Bridge.h, Handoff.swift, Sync.swift]
     dependencies:
       - sdk: IOKit.framework
       - sdk: Carbon.framework
+      - sdk: IOBluetooth.framework
     settings:
       base:
-        SWIFT_OBJC_BRIDGING_HEADER: Receiver.h
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
+        CLANG_ENABLE_OBJC_ARC: YES
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: Share pointer position or text with your paired computer when you enable sync.
         INFOPLIST_KEY_NSInputMonitoringUsageDescription: Verify paired Logitech receiver slots before changing channels.

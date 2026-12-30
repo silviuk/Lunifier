@@ -28,9 +28,9 @@ def test_paired_frames():
     peer._read(socket)
     socket.recv.assert_not_called()
     socket.getpeername.return_value = (MAC, 5)
-    socket.recv.side_effect = [b'{"type":"CLIPBOARD_SYNC"}\n{"type":"SWITCH_', b'READY"}\n', b"x"*65537, b""]
+    socket.recv.side_effect = [b'{"type":"CLIPBOARD_SYNC"}\n{"type":"SWITCH_', b'READY"}\n{"type":"SWITCH_READY","id":"not-hex"}\n{"type":"SWITCH_READY","id":"0123456789abcdef0123456789abcdef"}\n', b"x"*65537, b""]
     peer._read(socket)
-    peer._process_message.assert_called_once_with({"type":"SWITCH_READY"},socket)
+    peer._process_message.assert_called_once_with({"type":"SWITCH_READY","id":"0123456789abcdef"*2},socket)
     assert not peer.is_connected
 
 def test_end_to_end_motion_gates_text():
@@ -60,3 +60,10 @@ def test_end_to_end_motion_gates_text():
     b._process_message(payload, right)
     b._process_message(payload, right)
     receive.assert_called_once_with("left", 0.25, "test text")
+
+def test_cross_desktop_formats():
+    from lunifier.paired import normalize_peer
+    assert normalize_peer(" 10-23-45-67-89-ab ") == MAC
+    assert safe_text("🎧"*2048)
+    assert safe_text("🎧"*2049) is None
+    assert safe_text("\ud800") is None

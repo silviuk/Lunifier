@@ -65,6 +65,7 @@ sealed partial class PanelView
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
+        if(!ValidPeer(Normalize(" 10-23-45-67-89-ab ")) || ValidPeer(Normalize("00-00-00-00-00-00")))throw new Exception("Address normalization");
         if(!repeat.IsOn || !confirm.IsOn)throw new Exception("New defaults");
         names[1].Text="Office";
         if(!tiles[1].label.Text.Contains("Office"))throw new Exception("Channel label");
@@ -127,7 +128,7 @@ sealed partial class PanelView
         if(!IsLogitech || channels[home.SelectedIndex].IsEnabled || peer!=null)throw new Exception("Offline mode");
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false);
 
     static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
@@ -194,6 +195,7 @@ sealed partial class PanelView
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
                 if(p.Layout!=null)Restore(p.Layout,false);
                 resume.IsOn=p.Resume && p.Provider==ProviderId(provider.SelectedIndex);
+                listen.IsOn=p.Listen;
                 repeat.IsOn=p.Repeat;
                 confirm.IsOn=p.Confirm;
                 hotkeys.IsOn=p.Shortcuts;
@@ -232,7 +234,7 @@ sealed partial class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays())));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn)));
         } catch {status.Text="Couldn’t save your layout.";}
     }
     public void Stop() { detector?.Stop(); detector=null; }

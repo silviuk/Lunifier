@@ -64,6 +64,12 @@ class Advanced:
         group.add(holder)
         return rows
 
+    def read_displays(self):
+        if self.wayland:
+            from .wayland import logical_monitors
+            return logical_monitors(self.get_display())
+        return get_monitors()
+
     def display_keys(self):
         outputs = list(self.get_display().get_monitors())
         keys = []
@@ -71,6 +77,8 @@ class Advanced:
             key = f"geometry:{m.left}:{m.top}:{m.width}:{m.height}"
             for output in outputs:
                 rect, scale = output.get_geometry(), output.get_scale_factor()
+                if self.wayland:
+                    scale = 1
                 if (rect.x*scale, rect.y*scale, rect.width*scale, rect.height*scale) == (m.left,m.top,m.width,m.height):
                     if output.get_connector():
                         key = f"{output.get_connector()}:{output.get_manufacturer()}:{output.get_model()}"
@@ -106,6 +114,8 @@ class Advanced:
     def session_changed(self, conn, sender, path, interface, signal, params, *_):
         if not self.closed:
             self.enabled.set_active(False)
+            if params.unpack()[0]:
+                self.link.set_active(False)
             if not params.unpack()[0]:
                 self.queue_refresh()
 
@@ -121,7 +131,7 @@ class Advanced:
         self.refresh_id = 0
         self.unwatch_displays()
         self.loading = True
-        self.monitors = get_monitors()
+        self.monitors = self.read_displays()
         self.restore_outputs()
         self.display.set_model(Gtk.StringList.new([m.name for m in self.monitors]))
         self.display.set_selected(0)
@@ -141,7 +151,7 @@ class Advanced:
     def setup_layout(self, group, combo, cfg):
         self.loading = True
         self.overlay = BorderOverlayManager(self)
-        self.monitors = get_monitors()
+        self.monitors = self.read_displays()
         self.maps = clean_maps(cfg.get("monitor_configs"))
         self.saved_outputs = {}
         raw = cfg.get("outputs")
@@ -221,7 +231,10 @@ class Advanced:
         edges = {k:[edge for edge,ch in v["edges"].items() if ch != self.home.get_selected()+1]
                  for k,v in self.maps.items() if v["enabled"]}
         edges = {k:v for k,v in edges.items() if v}
-        if edges:
+        if edges and self.wayland:
+            if self.bridge and self.bridge.ready:
+                self.bridge.send(self.capture_layout({}), preview=True)
+        elif edges:
             self.overlay.show(int(self.span.get_value()), edges)
         else:
             self.stack.set_visible_child_name("desk")
@@ -295,7 +308,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 11",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 12",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

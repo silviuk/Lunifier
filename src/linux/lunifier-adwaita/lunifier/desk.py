@@ -11,7 +11,7 @@ from gi.repository import Adw, Gtk, GLib, GObject, Gio
 from .providers import providers
 from .edge_detector import ScreenEdgeDetector
 from .bt_link import get_local_bluetooth_mac
-from .paired import PairedLink, entry, valid_peer, safe_text
+from .paired import PairedLink, entry, valid_peer, safe_text, normalize_peer
 from .clipboard import ClipboardManager, CursorManager
 from .monitors import get_monitors, get_virtual_desktop_bounds
 from .tray import LunifierTray
@@ -28,6 +28,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
         super().__init__(application=app, title="Lunifier 3", default_width=940, default_height=760)
         self.loading = True
+        self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
+        self.bridge = None
         self.backends = providers()
         self.detector = None
         self.busy = False
@@ -169,6 +171,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if "Other computer" not in cfg:
             self.remote.set_selected(1)
         self.port = self.spin(handoff,cfg,"bt_rfcomm_port","Bluetooth port",1,30,1,5)
+        self.listen = self.toggle(handoff,cfg,"listen","Listen for a Mac")
+        self.listen.set_subtitle("Turn this on here, then connect from the Mac.")
         self.link = Adw.SwitchRow(title="Connect over Bluetooth")
         self.copy = Adw.SwitchRow(title="Share plain text after switching",
             subtitle="This can include passwords. Use only with a trusted computer. Resets on exit.")
@@ -209,7 +213,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         for entry in self.names:
             entry.connect("changed", self.rename)
         self.provider.connect("notify::selected", lambda *_: self.show_devices([]))
-        self.keys.set_active(cfg.get("keys") is True and not os.getenv("WAYLAND_DISPLAY"))
+        self.keys.set_active(cfg.get("keys") is True)
         self.keys.connect("notify::active", self.update)
         for c in self.settings:
             c.connect("notify::selected", self.update)
@@ -219,6 +223,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
         else:
             self.loading = False
             self.update()
+        if self.wayland:
+            from .wayland import ShellBridge
+            self.bridge = ShellBridge(self)
         self.watch_displays()
         if self.resume.get_active() and self.enabled.get_sensitive():
             self.enabled.set_active(True)
@@ -273,6 +280,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.info.set_title("Your desktop needs a StatusNotifier or AppIndicator extension.")
 
     def toggle_keys(self, row, *_):
+        if self.wayland:
+            return
         if self.shortcuts:
             self.shortcuts.close()
             self.shortcuts = None
@@ -299,34 +308,44 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.tracker.stop()
             self.tracker = None
 
-    def refresh_link(self, x11, mode, here):
-        mac = self.address.get_text()
+    def refresh_link(self, supported, mode, here):
+        mac = normalize_peer(self.address.get_text())
         other = self.remote.get_selected() + 1
-        valid = not self.no_sync and x11 and mode in (0,1,2,4,5,6) and valid_peer(mac) and here != other
+        valid = not self.no_sync and supported and mode in (0,1,2,4,5,6) and valid_peer(mac) and here != other
         self.link.set_sensitive(valid)
         if not valid:
             self.link.set_active(False)
         active = valid and self.link.get_active()
-        for row in (self.address, self.remote, self.home, self.port, self.host):
+        for row in (self.address, self.remote, self.home, self.port, self.host, self.listen):
             row.set_sensitive(not active)
-        self.copy.set_sensitive(active)
+        self.copy.set_sensitive(active and not self.wayland)
+        if self.wayland:
+            self.copy.set_subtitle("Clipboard sharing is unavailable on Wayland.")
         if not active:
             self.disconnect_peer()
             self.link.set_subtitle("Ready to connect" if valid else
-                "Requires X11, Logitech, two different channels and a paired address.")
+                "Choose two different channels and a paired address. On Wayland, enable the GNOME extension.")
             return
         if self.peer:
             return
-        tracker = ScreenEdgeDetector(monitor_configs={"0": {"enabled": False, "edges": {}}})
-        tracker.start()
-        self.tracker = tracker
         peer = PairedLink(self.host.get_text(), mac, int(self.port.get_value()))
         self.peer = peer
-        peer.movement = lambda: tracker.last_movement
+        peer.listen_only = self.listen.get_active()
+        if self.wayland:
+            peer.movement = lambda: self.bridge.motion
+            peer.observe = lambda: GLib.idle_add(self.bridge.observe, peer)
+        else:
+            tracker = ScreenEdgeDetector(monitor_configs={"0": {"enabled": False, "edges": {}}})
+            tracker.start()
+            self.tracker = tracker
+            peer.movement = lambda: tracker.last_movement
         peer.on_switch_received = lambda *a: GLib.idle_add(self.receive, peer, *a)
         def connected(ok):
             if self.peer is peer:
-                self.link.set_subtitle("Connected" if ok else "Waiting for the other computer…")
+                if not ok:
+                    self.copy.set_active(False)
+                role = "Listening" if peer.listen_only or here < other else "Connecting"
+                self.link.set_subtitle("Connected" if ok else f"{role} on port {int(self.port.get_value())} · Check pairing and port on both computers.")
             return False
         peer.on_peer_status_changed = lambda ok: GLib.idle_add(connected, ok)
         connected(False)
@@ -342,15 +361,18 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
-            CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
-        if self.share and safe_text(text):
+            if self.wayland:
+                self.bridge.send(self.capture_layout({}), arrival=[side, ratio])
+            else:
+                CursorManager().position_cursor_at_entry(side, ratio, get_virtual_desktop_bounds(get_monitors()))
+        if not self.wayland and self.share and safe_text(text):
             self.get_clipboard().set(text)
         return False
 
     def switch(self, backend, channel, edge="manual", ratio=0.5):
         peer = self.peer
         other = self.remote.get_selected() + 1
-        sharing = self.share
+        sharing = self.share and not self.wayland
         position = self.align.get_active() and edge != "manual"
         def read():
             if sharing and self.share and self.peer is peer:
@@ -374,6 +396,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
 
     def close_desk(self, *_):
         self.closed = True
+        if self.bridge:
+            self.bridge.close()
         self.unwatch_displays()
         self.tray.close()
         self.shutdown_advanced()
@@ -410,7 +434,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         cfg.update({f"name{i}": entry.get_text()[:32] for i, entry in enumerate(self.names)})
         cfg.update(keys=self.keys.get_active(), confirm=self.confirm.get_active())
         self.scan.set_sensitive(not self.busy)
-        cfg["peer"] = self.address.get_text()
+        cfg["peer"] = normalize_peer(self.address.get_text())
+        cfg["listen"] = self.listen.get_active()
         try:
             PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             PATH.write_text(json.dumps(cfg))
@@ -418,20 +443,21 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.info.set_title("Couldn’t save your layout.")
         targets = [ch for m in layouts.values() if m["enabled"] for ch in m["edges"].values()]
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
-        self.refresh_link(x11, mode, here)
-        self.keys.set_sensitive(x11)
-        self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if x11 else "Global shortcuts require X11.")
-        self.preview.set_sensitive(x11)
-        allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and x11
+        supported = x11 or bool(self.bridge and self.bridge.ready)
+        self.refresh_link(supported, mode, here)
+        self.keys.set_sensitive(supported)
+        self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if supported else "Enable the Lunifier GNOME extension for shortcuts.")
+        self.preview.set_sensitive(supported)
+        allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and supported
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
             self.parked = None
-        self.enabled.set_subtitle("Choose an edge on each display. With rearming off, this works once." if x11
-                                  else "Global edges require X11. Use the channel buttons on Wayland.")
+        self.enabled.set_subtitle("Choose an edge on each display. With rearming off, this works once." if supported
+                                  else "Enable Lunifier in GNOME Extensions, then reopen this page. Manual switching works without it.")
         if not allowed:
             self.enabled.set_active(False)
-        elif self.enabled.get_active() and not self.busy and not self.prompt:
+        elif x11 and self.enabled.get_active() and not self.busy and not self.prompt:
             detector = ScreenEdgeDetector(active_edges=[], trigger_edge="",
                 hold_delay_ms=int(self.delay.get_value()), cooldown_ms=int(self.cooldown.get_value()),
                 active_zone_pct=int(self.span.get_value()), knock_enabled=self.knock.get_active(),
@@ -441,7 +467,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 detector.notify_switched_out(*self.parked)
             self.detector = detector
             detector.start()
-        self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if x11 else "Requires X11")
+        if self.bridge and self.bridge.ready:
+            self.bridge.send(layouts)
+        self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if supported else "GNOME extension required")
 
     def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):
         if detector is self.detector and channel and self.rows[channel-1].get_activatable():

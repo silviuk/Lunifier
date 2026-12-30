@@ -53,7 +53,10 @@ import ServiceManagement
         armed=false
         gate=EdgeGate()
     }
-    func start(home:Int, span:Double, dwell:Double, cooldown:Double, twice:Bool, interval:Double, action:@escaping (Int)->Void) {
+    func guardArrival() {
+        gate.suppress(until: ProcessInfo.processInfo.systemUptime + 0.6)
+    }
+    func start(home:Int, span:Double, dwell:Double, cooldown:Double, twice:Bool, interval:Double, action:@escaping (Int,String,Double)->Void) {
         stop()
         gate.dwell=dwell/1000
         gate.cooldown=cooldown/1000
@@ -65,15 +68,18 @@ import ServiceManagement
                 guard let self, self.armed, !self.paused else { return }
                 let point=NSEvent.mouseLocation
                 var contact:Contact?
+                var ratio = 0.5
                 if let screen=self.screens.first(where: { $0.frame.contains(point) }),
                    let edge=EdgeGate.edge(point,in:screen.frame,percent:span) {
                     let id=Self.id(screen)
                     if let channel=self.layouts[id]?.target(edge,home:home) {
+                        let frame = screen.frame
+                        ratio = edge < 2 ? (frame.maxY-point.y)/frame.height : (point.x-frame.minX)/frame.width
                         contact=Contact(display:id,edge:edge,channel:channel)
                     }
                 }
                 if let destination=self.gate.sample(contact,at:point,now:ProcessInfo.processInfo.systemUptime) {
-                    action(destination)
+                    if let contact { action(destination, ["left","right","top","bottom"][contact.edge], ratio) }
                 }
             }
         }
@@ -145,10 +151,10 @@ struct EdgeSettings: View {
         Section("Screen edges") {
             Toggle("Switch at the screen edge",isOn:Binding(get:{monitor.armed},set:{ enabled in
                 guard enabled else { monitor.stop(); return }
-                monitor.start(home:home,span:span,dwell:dwell,cooldown:cooldown,twice:twice,interval:interval) { channel in
+                monitor.start(home:home,span:span,dwell:dwell,cooldown:cooldown,twice:twice,interval:interval) { channel, edge, ratio in
                     guard !model.busy else { return }
                     if !repeatSwitch { monitor.stop() }
-                    model.receiver(channel)
+                    model.receiver(channel, edge:edge, ratio:ratio)
                 }
             })).disabled(!ready || model.busy)
             if home==0 { Text("Choose this Mac’s channel first.").foregroundStyle(.secondary) }

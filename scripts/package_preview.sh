@@ -1,12 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 src=src/linux/lunifier-adwaita
+extension=lunifier@silviuk.github.io
+python3 -m zipfile -c "$extension.zip" src/linux/gnome-extension/{metadata.json,extension.js,gate.js}
 for variant in standard nosync; do
     root=$(mktemp -d)
     app=$root/usr/lib/lunifier3
     mkdir -p "$app" "$root/DEBIAN" "$root/usr/share/applications"
     chmod 755 "$root" "$root/DEBIAN"
     tar -C "$src" --exclude=__pycache__ -cf - lunifier | tar -C "$app" -xf -
+    install -Dm644 -t "$root/usr/share/gnome-shell/extensions/$extension" src/linux/gnome-extension/{metadata.json,extension.js,gate.js}
     extras=", bluez"
     if [ "$variant" = nosync ]; then
         cp scripts/no-btsync "$app/lunifier/"
@@ -14,7 +17,7 @@ for variant in standard nosync; do
     fi
     cat > "$root/DEBIAN/control" <<EOF
 Package: lunifier3-preview
-Version: 3.0.0~preview11
+Version: 3.0.0~preview12
 Architecture: all
 Maintainer: silviuk <silviuk@users.noreply.github.com>
 Depends: python3 (>= 3.10), python3-gi, python3-hid, gir1.2-gtk-4.0, gir1.2-adw-1 (>= 1.5)
@@ -39,7 +42,7 @@ Exec=/usr/bin/lunifier3
 Icon=lunifier3
 Categories=Utility;
 EOF
-    file="Lunifier-3-preview11-$variant.deb"
+    file="Lunifier-3-preview12-$variant.deb"
     dpkg-deb --root-owner-group --build "$root" "$file"
     dpkg-deb --info "$file"
     extracted=$(mktemp -d)
