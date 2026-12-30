@@ -191,8 +191,25 @@ assert w.maps["1"]["enabled"] is False
 assert w.delay.get_value()==225 and w.cooldown.get_value()==700 and w.span.get_value()==80
 assert w.knock.get_active() and w.port.get_value()==8 and not w.share
 assert w.edges[1].get_selected()==3 and not w.enabled.get_active()
+w.pages["edges"].activate()
+assert w.diagram.sides == ("right",)
+w.edges[2].set_selected(3)
+for pct in (10, 100, 55):
+    w.span.set_value(pct)
+    frame, bars = w.diagram.geometry()
+    assert w.percent.get_label() == f"{pct}%"
+    assert bars["right"][3] == (frame[3]+6)*pct/100
+    assert bars["top"][2] == (frame[2]+6)*pct/100
+    assert bars["right"][1]*2 + bars["right"][3] == 120
+    assert bars["top"][0]*2 + bars["top"][2] == 200
+settle()
+assert len(w.overlay._x11_windows) == 2 and "22.5%" in w.area_hint.get_label()
+w.edges[2].set_selected(0)
+w.span.set_value(80)
+settle()
 w.preview_edges()
 w.use_display.set_active(False)
+assert not w.diagram.sides and not w.preview.get_sensitive()
 assert not w.enabled.get_sensitive()
 w.login.set_active(True)
 startup = Path(config.name)/"autostart/lunifier3-preview.desktop"
@@ -224,6 +241,7 @@ print("GNOME theme, state and provider checks passed")
 
 # Exercise the asynchronous startup handshake with no Shell or hardware access.
 from lunifier.wayland import ShellBridge
+send_config = ShellBridge.send
 from lunifier.desk import PATH
 cfg = json.loads(PATH.read_text())
 cfg.update(resume=True, monitor_configs={"0":{"enabled":True,"edges":{"right":3}}},
@@ -241,6 +259,13 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test","LUNIFIER_NO_BTSYNC":"0"})
     assert not desk.enabled.get_active()
     bridge.reply(bus, None, bridge.serial)
     assert desk.enabled.get_active()
+    with patch.object(bridge, "bus", bus):
+        desk.pages["edges"].activate()
+        desk.span.set_value(55)
+        with patch.object(bridge, "send", wraps=send_config.__get__(bridge)):
+            settle()
+        payload = json.loads(bus.call.call_args.args[4].unpack()[0])
+        assert payload["span"] == 55 and payload["preview"][0]["sides"] == ["right"]
     # A pending approval must not carry over to another connection.
     with patch.object(bridge, "bus", bus), patch.object(bridge, "write_text") as write:
         desk.peer = Mock(is_connected=True)

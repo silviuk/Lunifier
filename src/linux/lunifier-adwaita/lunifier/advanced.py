@@ -4,12 +4,46 @@ import socket
 import sys
 from pathlib import Path
 from collections import deque
-from gi.repository import Adw, GLib, Gtk, Gio
+from gi.repository import Adw, GLib, Gtk, Gio, Graphene
 from .monitors import get_monitors
 from .overlay import BorderOverlayManager
 from .logger import add_log_listener, remove_log_listener, set_log_level
 
 SIDES = ("left", "right", "top", "bottom")
+
+
+class EdgeDiagram(Gtk.Widget):
+    """Render in logical pixels, using the current GTK foreground and accent."""
+    def __init__(self):
+        super().__init__(halign=Gtk.Align.CENTER, can_target=False)
+        self.set_size_request(200, 120)
+        self.sides = ()
+        self.aspect = 16/9
+        self.percent = 50
+
+    def geometry(self):
+        w, h = min(200, 120*self.aspect), min(120, 200/self.aspect)
+        x, y = (200-w)/2, (120-h)/2
+        dx, dy = w*self.percent/100, h*self.percent/100
+        return (x+3, y+3, w-6, h-6), {
+            "left": (x, (120-dy)/2, 6, dy),
+            "right": (x+w-6, (120-dy)/2, 6, dy),
+            "top": ((200-dx)/2, y, dx, 6),
+            "bottom": ((200-dx)/2, y+h-6, dx, 6)}
+
+    def do_snapshot(self, snapshot):
+        frame, strips = self.geometry()
+        context = self.get_style_context()
+        color = context.get_color()
+        found, accent = context.lookup_color("accent_bg_color")
+        x,y,w,h = frame
+        snapshot.push_opacity(0.45)
+        for line in [(x,y,w,2), (x,y+h-2,w,2), (x,y+2,2,h-4), (x+w-2,y+2,2,h-4)]:
+            snapshot.append_color(color, Graphene.Rect().init(*line))
+        snapshot.pop()
+        for side in self.sides:
+            rect = Graphene.Rect().init(*strips[side])
+            snapshot.append_color(accent if found else color, rect)
 
 
 def clean_maps(raw):
@@ -194,11 +228,75 @@ class Advanced:
         group.add(row)
         return row
 
+    def active_area(self, page, cfg):
+        group = Adw.PreferencesGroup(title="Active area")
+        page.add(group)
+        self.diagram = EdgeDiagram()
+        self.percent = Gtk.Label(css_classes=["title-2"], halign=Gtk.Align.CENTER,
+                                 valign=Gtk.Align.CENTER)
+        monitor = Gtk.Overlay(child=self.diagram, halign=Gtk.Align.CENTER)
+        monitor.add_overlay(self.percent)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=18,
+                      margin_bottom=14, margin_start=16, margin_end=16)
+        box.append(monitor)
+        self.span = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 100, 5)
+        self.span.set_round_digits(0)
+        self.span.update_property([Gtk.AccessibleProperty.LABEL], ["Active length (%)"])
+        value = cfg.get("border_active_zone_pct")
+        self.span.set_value(value if type(value) is int and 10 <= value <= 100 else 50)
+        self.numbers["border_active_zone_pct"] = self.span
+        self.span.connect("value-changed", self.span_changed)
+        self.preview_timer = 0
+        box.append(self.span)
+        self.area_hint = Gtk.Label(wrap=True, xalign=0, css_classes=["dim-label"])
+        box.append(self.area_hint)
+        row = Adw.PreferencesRow(activatable=False, selectable=False)
+        row.set_child(box)
+        group.add(row)
+        self.preview = action(group, "Preview active edges", self.preview_edges)
+
+    def draw_area(self):
+        index = self.display.get_selected()
+        if index < len(self.monitors):
+            m = self.monitors[index]
+            self.diagram.aspect = max(0.55, min(4, m.width/max(1,m.height)))
+        here = self.home.get_selected()+1
+        sides = self.maps.get(str(index), {}).get("edges", {})
+        pct = int(self.span.get_value())
+        self.diagram.percent = pct
+        self.diagram.sides = tuple(e for e,ch in sides.items() if ch != here and self.use_display.get_active())
+        self.diagram.queue_draw()
+        self.percent.set_label(f"{pct}%")
+        if not self.use_display.get_active():
+            hint = "This display is disabled."
+        elif here in sides.values():
+            hint = "Choose a channel other than this computer’s."
+        elif not self.diagram.sides:
+            hint = "Choose a channel for an edge above to see its active area."
+        elif pct == 100:
+            hint = "The full length of each highlighted edge is active."
+        else:
+            hint = f"The middle {pct}% is active. Each end has a {(100-pct)/2:g}% gap."
+        self.area_hint.set_label(hint)
+        self.span.update_property([Gtk.AccessibleProperty.VALUE_TEXT], [f"{pct}%"])
+
+    def span_changed(self, *_):
+        if self.loading or self.closed:
+            return
+        self.draw_area()
+        if not self.preview_timer:
+            self.preview_timer = GLib.timeout_add(80, self.apply_span)
+
+    def apply_span(self):
+        self.preview_timer = 0
+        if not self.closed:
+            self.update(preview=self.stack.get_visible_child_name() == "edges")
+        return False
+
     def timing(self, group, cfg):
         old = cfg.get("Edge delay")
         default = [350,150,600,1000][old] if type(old) is int and 0<=old<=3 else 350
         self.delay = self.spin(group,cfg,"hold_delay_ms","Edge delay (ms)",50,1500,25,default)
-        self.span = self.spin(group,cfg,"border_active_zone_pct","Active center (%)",10,100,5,50)
         self.cooldown = self.spin(group,cfg,"cooldown_ms","Cooldown (ms)",200,5000,100,500)
         self.knock = self.toggle(group,cfg,"knock_enabled","Require two separate touches")
         self.timeout = self.spin(group,cfg,"knock_timeout_ms","Second touch within (ms)",200,5000,100,1000)
@@ -313,7 +411,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 RC1",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 RC3",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 
@@ -330,5 +428,7 @@ class Advanced:
         GLib.idle_add(display)
 
     def shutdown_advanced(self):
+        if self.preview_timer:
+            GLib.source_remove(self.preview_timer)
         remove_log_listener(self.append_log)
         self.overlay.close()

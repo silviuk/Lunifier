@@ -1,4 +1,4 @@
-"""Lunifier 3.0 RC1. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC3. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -27,7 +27,7 @@ from .advanced import Advanced, action
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC1", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC3", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -137,13 +137,13 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.edges = self.edge_map(edges, cfg)
         self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
         edges.add(self.enabled)
-        self.preview = action(edges, "Preview active edges", self.preview_edges)
         self.parked = None
         self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
         edges.add(self.repeat)
         self.repeat.set_active(cfg.get("repeat", True) is True)
         self.repeat.connect("notify::active",self.update)
         self.repeat.connect("notify::active", lambda row, *_: None if row.get_active() else self.enabled.set_active(False))
+        self.active_area(edge_page, cfg)
         timing = Adw.PreferencesGroup(title="Timing")
         edge_page.add(timing)
         self.timing(timing, cfg)
@@ -427,6 +427,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         return self.backends[self.provider.get_selected()]
 
     def close_desk(self, *_):
+        if self.preview_timer and not self.closed:
+            self.update()
         self.closed = True
         if self.bridge:
             self.bridge.close()
@@ -439,7 +441,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if self.detector:
             self.detector.stop()
 
-    def update(self, *_):
+    def update(self, *_, preview=False):
         if self.closed or self.loading:
             return
         if self.detector:
@@ -479,7 +481,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.refresh_link(supported, mode, here)
         self.keys.set_sensitive(supported)
         self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if supported else "Enable the Lunifier GNOME extension for shortcuts.")
-        self.preview.set_sensitive(supported)
+        self.draw_area()
+        self.preview.set_sensitive(supported and any(ch != here for ch in targets))
         allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and supported
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
@@ -500,7 +503,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.detector = detector
             detector.start()
         if self.bridge and self.bridge.ready:
-            self.bridge.send(layouts)
+            self.bridge.send(layouts, preview=preview)
+        elif preview and self.preview.get_sensitive():
+            self.preview_edges()
         self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if supported else "GNOME extension required")
 
     def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):

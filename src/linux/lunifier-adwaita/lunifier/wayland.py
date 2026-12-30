@@ -116,8 +116,9 @@ class ShellBridge:
             for m in w.monitors:
                 data = layouts.get(m.id, {})
                 if data.get("enabled") and data.get("edges"):
-                    outputs.append(dict(id=m.id, x=m.left, y=m.top, w=m.width, h=m.height,
-                                        sides=list(data["edges"])))
+                    sides = [side for side,ch in data["edges"].items() if ch != w.home.get_selected()+1]
+                    if sides:
+                        outputs.append(dict(id=m.id, x=m.left, y=m.top, w=m.width, h=m.height, sides=sides))
         payload = dict(sync=w.peer is not None and not w.closed, observe=observe, arrival=arrival,
                        outputs=outputs if active else [], preview=outputs if preview else [], keys=w.keys.get_active() and not w.closed,
                        span=w.span.get_value(), delay=w.delay.get_value(), cooldown=w.cooldown.get_value(),
