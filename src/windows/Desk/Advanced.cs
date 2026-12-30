@@ -159,6 +159,9 @@ sealed partial class PanelView {
     void Listen() {
         display.SelectionChanged+=(_,_)=>{if(!loading){DrawLayout();Update();}};
         foreach(var c in new[]{span,cooldown,knockTime})c.ValueChanged+=(_,_)=>Update();
+        span.ValueChanged+=(_,_)=>{
+            if(!loading && !closed && !Testing && activeTab==1)ShowPreview(false);
+        };
         foreach(var c in new[]{knock,useDisplay,minimized,align,resume})c.Toggled+=(_,_)=>Update();
         host.TextChanged+=(_,_)=>Update();
         level.SelectionChanged+=(_,_)=>Update();

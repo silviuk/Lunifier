@@ -90,6 +90,7 @@ sealed partial class PanelView {
     }
     public void Close() {
         closed=true;
+        ClearPreview();
         AppLogger.LogReceived-=Log;
         Stop();
         Disconnect();

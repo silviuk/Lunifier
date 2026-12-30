@@ -76,6 +76,30 @@ sealed partial class PanelView
         deviceRows.Children.Clear();
         status.Text="Wake your mouse or keyboard, then check devices.";
         names[1].Text="";
+        var testScreen=new MonitorInfo{Left=-1920,Top=100,Width=1920,Height=1080,Right=0,Bottom=1180};
+        if(Bounds(testScreen,"right",55,6)!=(-6,343,6,594) || Bounds(testScreen,"bottom",55,6)!=(-1488,1174,1056,6))
+            throw new Exception("Centered edge geometry");
+        edges["right"].SelectedIndex=2;
+        edges["top"].SelectedIndex=3;
+        foreach(int pct in new[]{10,100,55}){
+            span.Value=pct;
+            if(Math.Abs(segments["right"].Height-zone.Height*pct/100)>0.01 || Math.Abs(segments["top"].Width-zone.Width*pct/100)>0.01 ||
+                segments.Values.Count(s=>s.Visibility==Visibility.Visible)!=2)throw new Exception($"Edge preview {pct} {zone.Width} {segments["top"].Width} {segments["right"].Height} {segments.Values.Count(s=>s.Visibility==Visibility.Visible)}");
+        }
+        useDisplay.IsOn=false;
+        if(segments.Values.Any(s=>s.Visibility==Visibility.Visible))throw new Exception("Disabled display preview");
+        useDisplay.IsOn=true;
+        if(Environment.GetCommandLineArgs().Contains("--check-overlay")){
+            ShowPreview(true);
+            if(bars.Count!=4)throw new Exception("Missing edge strips");
+            var original=bars.ToArray();
+            span.Value=100;
+            ShowPreview(true);
+            if(!bars.SequenceEqual(original))throw new Exception("Recreated preview windows");
+            await Task.Delay(2400);
+            if(bars.Count!=0)throw new Exception("Preview remained visible");
+            span.Value=55;
+        }
         await CheckLayout();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
@@ -167,12 +191,12 @@ sealed partial class PanelView
         AddEdgeMap();
         body.Children.Add(layout);
         body.Children.Add(enabled);
-        body.Children.Add(ActionButton("Preview active edges",PreviewEdges));
         body.Children.Add(repeat);
         body.Children.Add(Label("Assign an edge to another channel. With rearming off, switching stops after one use."));
+        Card("Active area","\uE7F4");
+        AddZonePreview();
         Card("Timing","\uE916");
         AddRange(delay,"Edge delay"," ms");
-        AddRange(span,"Active center","%");
         AddRange(cooldown,"Cooldown"," ms");
         body.Children.Add(knock);
         AddRange(knockTime,"Second touch within"," ms");
@@ -246,6 +270,7 @@ sealed partial class PanelView
         if(loading || closed)return;
         Stop();
         Capture();
+        DrawZone();
         knockTime.IsEnabled=knock.IsOn;
         AppLogger.SetLogLevel(level.SelectedIndex switch {1=>"debug",2=>"none",_=>"normal"});
         Save();

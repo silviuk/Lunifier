@@ -148,6 +148,7 @@ sealed partial class PanelView {
         tabs.Add((button,current,label,mark,icon));
     }
     void Select(int index) {
+        if(activeTab!=index)ClearPreview();
         if(activeTab!=index)tip.Text=string.Empty;
         activeTab=index;
         foreach(var t in tabs)t.content.Visibility=t.content==tabs[index].content?Visibility.Visible:Visibility.Collapsed;
@@ -316,6 +317,10 @@ sealed partial class PanelView {
                     if(i==0 && (channels[2].ActualWidth<80 || channels[2].TransformToVisual(Root).TransformPoint(new()).X+channels[2].ActualWidth>width))
                         throw new Exception("Channel overflow");
                     if(Environment.GetCommandLineArgs().Contains("--capture") && (width==734 || width==360 && mode==2 || width==1200 && mode==1 && i==0)){
+                        if(i==1){
+                            scroll.ChangeView(null,zone.TransformToVisual(page).TransformPoint(new()).Y-100,null,true);
+                            await Task.Delay(100);
+                        }
                         var bmp=new RenderTargetBitmap();
                         await bmp.RenderAsync(Root);
                         var pixels=await bmp.GetPixelsAsync();
