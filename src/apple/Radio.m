@@ -7,6 +7,7 @@
 @property(strong) NSMutableData *input;
 @property(strong) NSData *output;
 @property NSUInteger offset;
+@property(strong) NSData *queued;
 @end
 
 @implementation Radio
@@ -27,6 +28,7 @@
     [old closeChannel];
     self.device = nil;
     self.input = nil;
+    self.queued = nil;
     self.output = nil;
 }
 
@@ -59,7 +61,7 @@
 }
 
 - (void)rfcommChannelClosed:(IOBluetoothRFCOMMChannel *)channel {
-    if (channel == self.channel) [self fail:@"Disconnected. Turn sync on to reconnect."];
+    if (channel == self.channel) [self fail:@"Disconnected."];
 }
 
 - (void)rfcommChannelData:(IOBluetoothRFCOMMChannel *)channel data:(void *)data length:(size_t)length {
@@ -91,11 +93,22 @@
     if (channel != self.channel || !self.output) return;
     if (status) { [self fail:@"Bluetooth transfer failed."]; return; }
     if (self.offset < self.output.length) [self writeNext];
-    else self.output = nil;
+    else {
+        self.output = nil;
+        NSData *next = self.queued;
+        self.queued = nil;
+        if (next) [self sendFrame:next];
+    }
 }
 
 - (void)sendFrame:(NSData *)frame {
-    if (self.output || !self.channel || frame.length > 65536) return;
+    if (!self.channel || frame.length > 65536) return;
+    if (self.output) {
+        // A peer can answer a probe before the previous write callback arrives.
+        if (self.queued) { [self fail:@"Bluetooth connection is busy."]; return; }
+        self.queued = frame;
+        return;
+    }
     self.output = frame;
     self.offset = 0;
     [self writeNext];

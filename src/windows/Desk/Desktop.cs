@@ -33,7 +33,7 @@ sealed class Desktop : IDisposable
     [DllImport("user32")] static extern nint CreatePopupMenu();
     [DllImport("user32")] static extern bool DestroyMenu(nint menu);
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern bool AppendMenuW(nint menu,uint flags,nuint id,string text);
-    [DllImport("user32")] static extern bool GetCursorPos(out System.Drawing.Point point);
+    [DllImport("user32")] internal static extern bool GetCursorPos(out System.Drawing.Point point);
     [DllImport("user32")] static extern int TrackPopupMenu(nint menu,uint flags,int x,int y,int reserved,nint owner,nint rect);
     [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint window,int flags);
     [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint window);

@@ -113,6 +113,8 @@ class Advanced:
 
     def session_changed(self, conn, sender, path, interface, signal, params, *_):
         if not self.closed:
+            if self.bridge:
+                self.bridge.resume_until = 0
             self.enabled.set_active(False)
             if params.unpack()[0]:
                 self.link.set_active(False)
@@ -122,7 +124,10 @@ class Advanced:
     def queue_refresh(self, *_):
         if self.closed:
             return
+        if self.bridge:
+            self.bridge.resume_until = 0
         self.enabled.set_active(False)
+        self.link.set_active(False)
         if self.refresh_id:
             GLib.source_remove(self.refresh_id)
         self.refresh_id = GLib.timeout_add(450, self.refresh_outputs)
@@ -308,7 +313,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 12",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 13",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

@@ -63,7 +63,7 @@ sealed partial class PanelView {
         body.Children.Add(align);
         body.Children.Add(connection);
         body.Children.Add(copy);
-        body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Both switches reset when you quit."));
+        body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Text sharing turns off when you disconnect."));
         var local=new Button {Content="Show this computer’s Bluetooth address"};
         local.Click+=async (_,_)=>{
             try {
@@ -101,7 +101,7 @@ sealed partial class PanelView {
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
         address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
         listen.IsEnabled=port.IsEnabled=host.IsEnabled=!active;
-        copy.IsEnabled=active;
+        copy.IsEnabled=active && peer?.IsConnected==true;
         if(!active) {
             Disconnect();
             connection.Text=valid ? "Ready to connect" : "Choose Logitech, a paired address and two different channels.";
@@ -119,15 +119,18 @@ sealed partial class PanelView {
         connection.Text=waiting;
         link.OnPeerStatusChanged=ok=>Root.DispatcherQueue.TryEnqueue(()=>{
             if(peer!=link)return;
+            copy.IsEnabled=ok;
             if(!ok)copy.IsOn=false;
             connection.Text=ok?"Connected":waiting;
         });
         link.OnSwitchReceived=(edge,ratio,text)=>Root.DispatcherQueue.TryEnqueue(()=>{
-            if(peer!=link || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
+            if(peer!=link || !link.IsConnected || !double.IsFinite(ratio) || ratio<0 || ratio>1 || (edge!="manual" && Entry(edge)==null))return;
             if(align.IsOn && Entry(edge) is string entry) {
                 parked=null;
                 detector?.NotifySwitchedIn(entry);
-                CursorHelper.PositionAtEntry(entry,ratio,MonitorManager.GetVirtualDesktopBounds(MonitorManager.GetMonitors()));
+                if(Desktop.GetCursorPos(out var point) &&
+                   MonitorManager.GetMonitorForPoint(MonitorManager.GetMonitors(),point.X,point.Y) is { } display)
+                    CursorHelper.PositionAtEntry(entry,ratio,(display.Left,display.Top,display.Right,display.Bottom));
             }
             if(share && SafeText(text) is string safe) {
                 try {

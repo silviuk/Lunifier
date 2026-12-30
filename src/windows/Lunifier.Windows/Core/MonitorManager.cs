@@ -178,7 +178,7 @@ namespace Lunifier.Windows.Core
             // 1. Exact match
             foreach (var m in monitors)
             {
-                if (m.Left <= x && x <= m.Right && m.Top <= y && y <= m.Bottom)
+                if (m.Left <= x && x < m.Right && m.Top <= y && y < m.Bottom)
                     return m;
             }
 

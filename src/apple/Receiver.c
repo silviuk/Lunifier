@@ -59,8 +59,14 @@ static bool directDevice(IOHIDDeviceRef device, int pid) {
         IOHIDDeviceConformsTo(device,0xff43,0x0202);
 }
 
+// Receiver-only mode returns a slot mask. Combined mode reports a device count.
+static int combineResults(int paired, int slots) {
+    if(paired<0 || slots<0) return -3;
+    return paired + __builtin_popcount((unsigned)slots);
+}
+
 int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, DeviceReport report, void *context) {
-    if (channel<0 || channel>3 || family<0 || family>3 || selected<0 || selected>6) return -1;
+    if (channel<0 || channel>3 || family<0 || family>4 || selected<0 || selected>6) return -1;
     IOHIDManagerRef manager = IOHIDManagerCreate(NULL,0);
     if (!manager) return -1;
     int vendor = 0x046d;
@@ -81,10 +87,11 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
         IOHIDDeviceRef device=(IOHIDDeviceRef)list[i];
         int pid=property(device,CFSTR(kIOHIDProductIDKey));
         if (property(device,CFSTR(kIOHIDVendorIDKey))!=vendor) continue;
-        if(family==3) {
-            if(directDevice(device,pid)) paired[pairedCount++]=device;
+        if((family==3 || family==4) && directDevice(device,pid)) {
+            paired[pairedCount++]=device;
             continue;
         }
+        if(family==3) continue;
         if (!(pid==0xc548 || pid==0xc547 || pid==0xc52b || pid==0xc532 || pid==0xc52f) ||
             !IOHIDDeviceConformsTo(device,0xff00,2)) continue;
         int bolt=pid==0xc548 || pid==0xc547;
@@ -92,8 +99,8 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
         if(target) { result=-2; goto done; }
         target=device;
     }
-    if (family==3) {
-        result=0;
+    result=0;
+    if (family==3 || family==4) {
         for(int i=0;i<pairedCount;i++) {
             int value=useDevice(paired[i],channel,0,true);
             char name[256]={0};
@@ -104,13 +111,17 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
             if(value<0 || (channel && !value)) { result=-3; break; }
             result+=value;
         }
-    } else if(target) {
-        result=useDevice(target,channel,selected,false);
+    }
+    if(target && result>=0) {
+        if(family==4) selected=0;
+        int slots=useDevice(target,channel,selected,false);
         int pid=property(target,CFSTR(kIOHIDProductIDKey));
         const char *type=(pid==0xc548 || pid==0xc547)?"Bolt":"Unifying";
         for(int i=1;i<=6;i++)
-            if((result>0 && (result & (1<<(i-1)))) || selected==i)
-                report(context,"Receiver",type,i,result);
+            if((slots>0 && (slots & (1<<(i-1)))) || selected==i)
+                report(context,"Receiver",type,i,slots);
+        if(family!=4) result=slots;
+        else result=combineResults(result,slots);
     }
 done:
     if(devices) CFRelease(devices);

@@ -19,5 +19,10 @@ int main(void) {
         received(&answer,0,NULL,kIOHIDReportTypeInput,17,reply,20);
         assert(answer.feature==8);
     }
+    assert(combineResults(2, 0x21)==4);
+    assert(combineResults(1, 0)==1);
+    assert(combineResults(0, 0x3f)==6);
+    assert(combineResults(2, -1)<0);
+    assert(combineResults(-3, 1)<0);
     return 0;
 }

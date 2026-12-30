@@ -77,7 +77,7 @@ class CursorManager:
     def set_cursor_pos(self, x: int, y: int) -> bool:
         if getattr(self, "_x11_display", None) and getattr(self, "_x11_root", None) and x11:
             try:
-                x11.XWarpPointer(self._x11_display, None, self._x11_root, 0, 0, 0, 0, int(x), int(y))
+                x11.XWarpPointer(self._x11_display, 0, self._x11_root, 0, 0, 0, 0, int(x), int(y))
                 x11.XFlush(self._x11_display)
                 try:
                     x11.XSync(self._x11_display, False)
@@ -116,4 +116,7 @@ class CursorManager:
             target_x = bounds["left"] + int(w / 2)
             target_y = bounds["top"] + int(h / 2)
 
-        self.set_cursor_pos(target_x, target_y)
+        # A corner must not land on the adjacent display or trigger another edge.
+        dx, dy = min(12, w // 3), min(12, h // 3)
+        self.set_cursor_pos(max(bounds["left"]+dx, min(target_x, bounds["right"]-1-dx)),
+                            max(bounds["top"]+dy, min(target_y, bounds["bottom"]-1-dy)))

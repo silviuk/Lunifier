@@ -22,6 +22,8 @@ class ShellBridge:
         self.window = window
         self.serial = 0
         self.ready = False
+        # Only the initial Shell handshake may apply launch preferences.
+        self.resume_until = GLib.get_monotonic_time() + 10_000_000 if window.resume.get_active() else 0
         self.motion = 0
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.token = self.bus.signal_subscribe(SHELL, IFACE, "Event", PATH, None,
@@ -94,6 +96,10 @@ class ShellBridge:
                 w.link.set_active(False)
                 w.enabled.set_active(False)
             w.update()
+            if available:
+                deadline, self.resume_until = self.resume_until, 0
+                if GLib.get_monotonic_time() < deadline:
+                    w.resume_edges()
 
     def event(self, bus, sender, path, interface, signal, params):
         w = self.window

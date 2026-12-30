@@ -142,20 +142,13 @@ struct EdgeSettings: View {
     }
 
     private var ready:Bool {
-        monitor.screens.contains { screen in
-            let config=monitor.layouts[EdgeMonitor.id(screen)]
-            return (0..<4).contains { config?.target($0,home:home) != nil }
-        }
+        model.canArm(home)
     }
     var body: some View {
         Section("Screen edges") {
             Toggle("Switch at the screen edge",isOn:Binding(get:{monitor.armed},set:{ enabled in
                 guard enabled else { monitor.stop(); return }
-                monitor.start(home:home,span:span,dwell:dwell,cooldown:cooldown,twice:twice,interval:interval) { channel, edge, ratio in
-                    guard !model.busy else { return }
-                    if !repeatSwitch { monitor.stop() }
-                    model.receiver(channel, edge:edge, ratio:ratio)
-                }
+                model.arm(home)
             })).disabled(!ready || model.busy)
             if home==0 { Text("Choose this Mac’s channel first.").foregroundStyle(.secondary) }
             else if !ready { Text("Assign an edge to another channel to start switching.").foregroundStyle(.secondary) }
@@ -190,9 +183,23 @@ struct EdgeSettings: View {
     }
 }
 
+// Hide only the main window on the first launch, never on a menu-bar reopen.
+struct LaunchWindow: NSViewRepresentable {
+    let model: Switcher
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async {
+            guard let window = view.window else { return }
+            model.launch(window)
+        }
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+}
+
 struct LoginSetting: View {
     @ObservedObject var model:Switcher
-    @State private var login=SMAppService.mainApp.status == .enabled
+    @State private var login = SMAppService.mainApp.status == .enabled
     var body: some View {
         Toggle("Launch at login",isOn:Binding(get:{login},set:{ enabled in
             do {

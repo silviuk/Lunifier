@@ -222,7 +222,7 @@ def get_monitor_for_point(monitors: List[MonitorInfo], x: int, y: int, tol: int 
         return None
 
     for m in monitors:
-        if m.left <= x <= m.right and m.top <= y <= m.bottom:
+        if m.left <= x < m.right and m.top <= y < m.bottom:
             return m
 
     for m in monitors:

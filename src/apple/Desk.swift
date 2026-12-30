@@ -5,6 +5,18 @@ enum Desk {
     static func allowed(_ channel:Int, home:Int) -> Bool {
         (1...3).contains(channel) && channel != home
     }
+    static func canArm(home: Int, displays: [String], layouts: [String:Layout]) -> Bool {
+        displays.contains { id in
+            guard let layout = layouts[id], layout.channels.count == 4 else { return false }
+            return (0..<4).contains { layout.target($0, home: home) != nil }
+        }
+    }
+
+    static func channelName(_ channel: Int, label: String) -> String {
+        let name = String(label.prefix(32)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Channel \(channel)" : "\(channel) · " + name
+    }
+
     static func slots(_ mask: Int32) -> [Int] {
         guard (1...63).contains(mask) else { return [] }
         return (1...6).filter { mask & (1 << ($0-1)) != 0 }

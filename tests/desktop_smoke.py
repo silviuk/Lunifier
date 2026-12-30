@@ -125,6 +125,10 @@ with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEd
     w.link.set_active(True)
     link = factory.return_value
     link.begin.assert_called_once_with(3, 1)
+    assert not w.copy.get_sensitive()
+    link.on_peer_status_changed(True)
+    settle()
+    assert w.copy.get_sensitive()
     w.copy.set_active(True)
     assert w.share
     with patch.object(w.backend(), "send", return_value="Sent"):
@@ -144,6 +148,10 @@ with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEd
         assert launched.wait(1) and not w.busy
         release.set()
         link.confirm_switch.assert_called_once()
+    link.is_connected = False
+    link.on_peer_status_changed(False)
+    settle()
+    assert not w.copy.get_sensitive() and not w.share
     w.link.set_active(False)
     assert not w.share and w.peer is None
     link.stop.assert_called_once()
@@ -176,7 +184,9 @@ legacy.parent.mkdir(exist_ok=True)
 legacy.write_text(json.dumps({"my_channel":2, "hold_delay_ms":225, "cooldown_ms":700,
     "monitor_configs":{"0":{"enabled":True,"edges":{"right":3}}, "1":{"enabled":False,"edges":{"left":1}}},
     "knock_enabled":True,"border_active_zone_pct":80,"bt_rfcomm_port":8,"sync_clipboard":True}))
+original = legacy.read_bytes()
 w.import_layout()
+assert legacy.read_bytes() == original and not w.resume.get_active() and not w.link.get_active()
 assert w.maps["1"]["enabled"] is False
 assert w.delay.get_value()==225 and w.cooldown.get_value()==700 and w.span.get_value()==80
 assert w.knock.get_active() and w.port.get_value()==8 and not w.share
@@ -208,5 +218,39 @@ assert isolated.stack.get_child_by_name("link") is None
 assert not isolated.link.get_sensitive()
 assert isolated.names[1].get_text()=="Office & desk"
 assert not isolated.confirm.get_active()
-isolated.close()
+isolated.close_desk()
+isolated.destroy()
 print("GNOME theme, state and provider checks passed")
+
+# Exercise the asynchronous startup handshake with no Shell or hardware access.
+from lunifier.wayland import ShellBridge
+from lunifier.desk import PATH
+cfg = json.loads(PATH.read_text())
+cfg.update(resume=True, monitor_configs={"0":{"enabled":True,"edges":{"right":3}}},
+           outputs={}, keys=False)
+PATH.write_text(json.dumps(cfg))
+with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test"}), \
+        patch("lunifier.wayland.Gio.bus_watch_name_on_connection", return_value=1), \
+        patch("lunifier.wayland.Gio.bus_unwatch_name"), patch.object(ShellBridge, "send"):
+    desk = Desk(app)
+    bus = Mock()
+    bus.call_finish.return_value.unpack.return_value = (True,)
+    bridge = desk.bridge
+    assert not desk.enabled.get_active()
+    bridge.reply(bus, None, bridge.serial+1)
+    assert not desk.enabled.get_active()
+    bridge.reply(bus, None, bridge.serial)
+    assert desk.enabled.get_active()
+    bridge.vanished()
+    bridge.reply(bus, None, bridge.serial)
+    assert not desk.enabled.get_active()
+    desk.close_desk()
+    desk.destroy()
+    desk = Desk(app)
+    bridge = desk.bridge
+    desk.session_changed(None,None,None,None,None,GLib.Variant("(b)", (True,)))
+    bridge.reply(bus,None,bridge.serial)
+    assert not desk.enabled.get_active()
+    desk.close_desk()
+    desk.destroy()
+print("Wayland startup, stale reply and session guard passed")

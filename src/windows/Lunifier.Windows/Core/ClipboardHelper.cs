@@ -175,7 +175,9 @@ namespace Lunifier.Windows.Core
                     break;
             }
 
-            SetPosition(targetX, targetY);
+            // Stay inside the destination display, even at a corner or shared boundary.
+            SetPosition(Math.Clamp(targetX, bounds.Left + Math.Min(12,w/3), bounds.Left + w-1-Math.Min(12,w/3)),
+                        Math.Clamp(targetY, bounds.Top + Math.Min(12,h/3), bounds.Top + h-1-Math.Min(12,h/3)));
         }
     }
 }

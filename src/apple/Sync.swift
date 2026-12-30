@@ -11,41 +11,65 @@ import AppKit
     }
     private let radio = Radio()
     private var handoff = Handoff()
+    private var reconnect = Reconnect()
+    private var retry: Task<Void,Never>?
     private var motion: Task<Void,Never>?
     private var home = 0, remote = 0
     private var now: Double { ProcessInfo.processInfo.systemUptime }
     var generation = UUID()
     var suppressEdges: (() -> Void)?
 
-    func local() -> String { radio.localAddress() }
+    func local() -> String {
+        Handoff.address(radio.localAddress()) ?? "Check Bluetooth in System Settings."
+    }
 
     func start(_ address:String, _ here:Int, _ other:Int, _ port:Int) {
         guard let mac = Handoff.address(address), (1...3).contains(here),
-              (1...3).contains(other), here != other, !active else { return }
+              (1...3).contains(other), here != other, (1...30).contains(port), !active else { return }
         home = here
         remote = other
         active = true
         status = "Connecting…"
         radio.state = { [weak self] ok, reason in
             guard let self else { return }
-            if !ok { self.stop() }
-            self.connected = ok
-            self.status = reason
+            if ok {
+                self.reconnect.connected()
+                self.connected = true
+                self.status = reason
+            } else if let delay = self.reconnect.nextDelay() {
+                self.clearSession()
+                self.status = "Disconnected. Retrying in \(delay) seconds…"
+                self.retry = Task { [weak self] in
+                    try? await Task.sleep(for:.seconds(delay))
+                    guard !Task.isCancelled, let self, self.active else { return }
+                    self.radio.connect(mac, port:Int32(port))
+                }
+            } else {
+                self.stop()
+                self.status = reason
+            }
         }
         radio.received = { [weak self] data in self?.receive(data) }
         radio.connect(mac, port:Int32(port))
     }
 
-    func stop() {
+    private func clearSession() {
         generation = UUID()
         motion?.cancel()
+        retry?.cancel()
+        retry = nil
+        handoff = Handoff()
+        share = false
+        connected = false
+    }
+
+    func stop() {
+        clearSession()
+        reconnect = Reconnect()
         radio.received = nil
         radio.state = nil
         radio.disconnect()
-        handoff = Handoff()
-        share = false
         active = false
-        connected = false
         status = "Off"
     }
 
@@ -122,7 +146,7 @@ struct SyncSettings: View {
     @State private var local = ""
     var body: some View {
         Section("Paired computer") {
-            Text("Pair both computers in Bluetooth settings. On Windows or Linux, choose Listen and turn on sync first.")
+            Text("Pair both computers in Bluetooth settings. On Windows or Linux, choose Listen for a Mac and turn on sync first.")
                 .foregroundStyle(.secondary)
             TextField("Bluetooth address", text:$address, prompt:Text("10:23:45:67:89:AB"))
             Picker("Other computer", selection:$remote) {

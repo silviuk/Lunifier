@@ -3,5 +3,5 @@
     "name": "Lunifier",
     "description": "Use screen edges and optional channel shortcuts with Lunifier 3 on Wayland.",
     "shell-version": ["46", "47", "48", "49", "50"],
-    "version": 12
+    "version": 13
 }

@@ -33,7 +33,9 @@ def test_get_monitor_for_point():
     monitors = [m1, m2]
 
     assert get_monitor_for_point(monitors, 500, 500) == m1
-    assert get_monitor_for_point(monitors, 1920, 500) == m1  # right border of m1
+    assert get_monitor_for_point(monitors, 1919, 500) == m1  # last pixel of m1
+    assert get_monitor_for_point(monitors, 1920, 500) == m2  # first pixel of m2
+    assert get_monitor_for_point([m2, m1], 1920, 500) == m2
     assert get_monitor_for_point(monitors, 2500, 500) == m2
     assert get_monitor_for_point(monitors, 3840, 500) == m2
 

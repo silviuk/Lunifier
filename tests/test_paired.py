@@ -67,3 +67,14 @@ def test_cross_desktop_formats():
     assert safe_text("🎧"*2048)
     assert safe_text("🎧"*2049) is None
     assert safe_text("\ud800") is None
+
+def test_adjacent_arrival():
+    from lunifier.monitors import MonitorInfo, get_monitor_for_point, get_virtual_desktop_bounds
+    from lunifier.clipboard import CursorManager
+    left = MonitorInfo(id="0", left=-1920, top=0, right=0, bottom=1080)
+    right = MonitorInfo(id="1", left=0, top=-300, right=2560, bottom=1140)
+    assert get_monitor_for_point([left,right], 0, 100) == right
+    assert get_monitor_for_point([left,right], -1, 100) == left
+    cursor = Mock()
+    CursorManager.position_cursor_at_entry(cursor, "bottom", 1, get_virtual_desktop_bounds([left]))
+    cursor.set_cursor_pos.assert_called_once_with(-13,1020)

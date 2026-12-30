@@ -62,3 +62,14 @@ struct Handoff {
         return true
     }
 }
+
+// Retry a dropped connection briefly. Never keep trying an unpaired address at launch.
+struct Reconnect {
+    private var remaining = 0
+    mutating func connected() { remaining = 3 }
+    mutating func nextDelay() -> Int? {
+        guard remaining > 0 else { return nil }
+        remaining -= 1
+        return [12, 6, 3][remaining]
+    }
+}

@@ -3,6 +3,9 @@ on:
   push:
     branches: ['3.0']
     paths-ignore: ['docs/**', 'README.md']
+concurrency:
+  group: lunifier-preview-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -78,23 +81,23 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-preview12
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-preview13
           $dest = "$env:RUNNER_TEMP\desk3"
-          $setup = Start-Process dist/Lunifier-Setup-3.0.0-preview12.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
+          $setup = Start-Process dist/Lunifier-Setup-3.0.0-preview13.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed $($setup.ExitCode)" }
           $check = Start-Process "$dest/Lunifier3.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode) { throw "Installed preview failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-preview12.exe
+          path: dist/Lunifier-Setup-3.0.0-preview13.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.12.0 -SourceAppDir "$PWD/preview" -OutputName Preview12.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.13.0 -SourceAppDir "$PWD/preview" -OutputName Preview13.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/Preview12.msix
+          path: dist/Preview13.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

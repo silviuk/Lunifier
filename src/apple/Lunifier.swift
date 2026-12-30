@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 struct DeviceLine: Identifiable, Sendable {
     let id = UUID()
     let name: String
@@ -39,7 +40,7 @@ private final class ScanReport {
     }
     @Published var armed=false
     func destination() -> String {
-        (family==3 || slot==0 ? "All verified devices" : "Slot \(slot)")+" · Use the physical buttons to return."
+        (family>=3 || slot==0 ? "All verified devices" : "Slot \(slot)")+" · Use the physical buttons to return."
     }
     let sync = SyncLink()
     let monitor=EdgeMonitor()
@@ -51,10 +52,71 @@ private final class ScanReport {
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
         didSet { UserDefaults.standard.set(slot,forKey:"slot"); devices=[]; status="Check your devices." }
     }
-    init() { UserDefaults.standard.removeObject(forKey:"kvm"); monitor.$armed.assign(to:&$armed); monitor.$shortcuts.assign(to:&$globalKeys) }
+    private var observers = Set<AnyCancellable>()
+    private var launched = false
+    init() {
+        UserDefaults.standard.removeObject(forKey:"kvm")
+        monitor.$armed.assign(to:&$armed)
+        monitor.$shortcuts.assign(to:&$globalKeys)
+        sync.suppressEdges = { [weak monitor = self.monitor] in monitor?.guardArrival() }
+        // Keep the safety observers alive even when only the menu bar is visible.
+        let workspace = NSWorkspace.shared.notificationCenter
+        for event in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification,
+                      NSWorkspace.willSleepNotification] {
+            workspace.publisher(for:event).receive(on:DispatchQueue.main)
+                .sink { [weak self] _ in self?.pause() }.store(in:&observers)
+        }
+        DistributedNotificationCenter.default().publisher(for:Notification.Name("com.apple.screenIsLocked"))
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in self?.pause() }.store(in:&observers)
+        NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in
+                guard let self else { return }
+                self.pause()
+                self.monitor.screens = NSScreen.screens
+            }.store(in:&observers)
+    }
+    @Published private(set) var pauseID = UUID()
+    private func pause() {
+        pauseID = UUID()
+        monitor.stop()
+        sync.stop()
+        request = 0
+        status = "Check your displays before turning switching back on."
+    }
+    func canArm(_ home: Int) -> Bool {
+        Desk.canArm(home:home, displays:monitor.screens.map(EdgeMonitor.id), layouts:monitor.layouts)
+    }
+    func arm(_ home: Int) {
+        guard !busy, !monitor.armed, canArm(home) else { return }
+        let prefs = UserDefaults.standard
+        func value(_ key:String, _ fallback:Double, _ range:ClosedRange<Double>) -> Double {
+            let number = prefs.double(forKey:key)
+            return range.contains(number) ? number : fallback
+        }
+        let rearm = prefs.object(forKey:"repeat") as? Bool ?? true
+        monitor.start(home:home,span:value("span",50,10...100),dwell:value("delay",350,50...1500),
+                      cooldown:value("cooldown",500,200...5000),twice:prefs.bool(forKey:"knock"),
+                      interval:value("interval",1000,200...5000)) { [weak self] channel, edge, ratio in
+            guard let self, !self.busy else { return }
+            if !rearm { self.monitor.stop() }
+            self.receiver(channel, edge:edge, ratio:ratio)
+        }
+    }
+    weak var deskWindow: NSWindow?
+    func launch(_ window:NSWindow) {
+        deskWindow = window
+        guard !launched, ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] == nil else { return }
+        launched = true
+        let prefs = UserDefaults.standard
+        let home = prefs.integer(forKey:"home")
+        if prefs.bool(forKey:"resume") { arm(home) }
+        if prefs.bool(forKey:"minimized") && (1...3).contains(home) && request == 0 {
+            window.orderOut(nil)
+        }
+    }
     @Published var busy = false
     func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5) {
-        guard !busy, (0...3).contains(channel) else { return }
+        guard !busy, (0...3).contains(channel), (0...4).contains(family), (0...6).contains(slot) else { return }
         busy = true
         monitor.paused = true
         let session = sync.generation, share = sync.share
@@ -69,12 +131,12 @@ private final class ScanReport {
             if count<=0 && channel != 0 { monitor.stop() }
             monitor.paused = false
             switch count {
-            case -3: status = "Device access failed. Check each device before retrying."
+            case -3: status = "Some devices may have switched. Check each device before retrying."
             case -2: status = "Connect only one receiver."
             case -1: status = "Check your connection and Input Monitoring access."
             case 0: status = "No verified devices. Wake them and try again."
             default:
-                if filter==3 {
+                if filter>=3 {
                     status = channel==0 ? "Verified devices · \(count)" : "Channel \(channel) requested on \(count) devices."
                 } else {
                     status = (channel==0 ? "Verified slots · " : "Channel \(channel) sent to slots · ")+Desk.slots(count).map(String.init).joined(separator:", ")
@@ -88,23 +150,30 @@ private final class ScanReport {
 
 @main struct LunifierApp: App {
     @StateObject private var control=Switcher()
+    @Environment(\.openWindow) private var open
     @AppStorage("home") private var home = 0
     var body: some Scene {
-        Window("Lunifier",id:"desk") {
+        WindowGroup("Lunifier", id:"desk", for:String.self) { _ in
             DeskView(control:control).frame(minWidth:540,minHeight:440)
-        }
+                .background(LaunchWindow(model:control))
+        } defaultValue: { "main" }
         .defaultSize(width: 880, height: 680)
         .windowResizability(.contentMinSize)
         .commands {
+            CommandGroup(replacing:.newItem) {}
             CommandMenu("Channels") {
                 ForEach(1...3, id: \.self) { i in
-                    Button("Switch to Channel \(i)…") { control.request = i }
+                    Button("Switch to Channel \(i)…") {
+                        if let window = control.deskWindow { window.makeKeyAndOrderFront(nil) }
+                        else { open(id:"desk",value:"main") }
+                        control.request = i
+                    }
                         .keyboardShortcut(KeyEquivalent(Character(String(i))), modifiers: [.control, .option])
                         .disabled(control.busy || i == home)
                 }
             }
         }
-        MenuBarExtra("Lunifier", systemImage:"display.2") { Tray(control:control, monitor:control.monitor) }
+        MenuBarExtra("Lunifier", systemImage:"display.2") { Tray(control:control, monitor:control.monitor, sync:control.sync) }
     }
 }
 
@@ -112,17 +181,31 @@ struct Tray: View {
     @AppStorage("home") private var home = 0
     @ObservedObject var control:Switcher
     @ObservedObject var monitor:EdgeMonitor
+    @ObservedObject var sync:SyncLink
     @Environment(\.openWindow) var open
     func show() {
-        open(id:"desk")
+        if let window = control.deskWindow { window.makeKeyAndOrderFront(nil) }
+        else { open(id:"desk",value:"main") }
         NSApp.activate(ignoringOtherApps:true)
     }
     var body: some View {
         Button("Show Lunifier") { show() }
-        if monitor.armed { Button("Stop edge switching") { monitor.stop() } }
+        Button(monitor.armed ? "Stop edge switching" : "Start edge switching") {
+            if monitor.armed { monitor.stop() } else { control.arm(home) }
+        }.disabled(control.busy || (!monitor.armed && !control.canArm(home)))
+        if sync.active { Button("Disconnect Bluetooth sync") { sync.stop() } }
         Divider()
         ForEach(1...3,id:\.self) { ch in
-            Button("Channel \(ch)…") { show(); control.request=ch }.disabled(control.busy || home == ch)
+            let label = UserDefaults.standard.string(forKey:"label\(ch)") ?? ""
+            Button(Desk.channelName(ch,label:label)) {
+                if UserDefaults.standard.object(forKey:"confirmManual") as? Bool ?? true {
+                    show()
+                    control.request = ch
+                } else {
+                    if !(UserDefaults.standard.object(forKey:"repeat") as? Bool ?? true) { monitor.stop() }
+                    control.receiver(ch)
+                }
+            }.disabled(control.busy || home == ch || monitor.paused)
         }
         Divider()
         Button("Quit Lunifier") { NSApp.terminate(nil) }.keyboardShortcut("q")
@@ -164,14 +247,15 @@ struct DeskView: View {
     @Environment(\.openWindow) private var open
     @ObservedObject var control: Switcher
     @AppStorage("confirmManual") private var confirmManual = true
+    @AppStorage("resume") private var resume = false
+    @AppStorage("minimized") private var minimized = false
     @AppStorage("keysEnabled") private var keysEnabled = false
     @AppStorage("repeat") private var persistentEdges = true
     @State private var pending = 0
     @State private var asking = false
     private func title(_ i:Int) -> String {
         guard (1...3).contains(i) else { return "channel" }
-        let name=String([first,second,third][i-1].prefix(32)).trimmingCharacters(in:.whitespacesAndNewlines)
-        return name.isEmpty ? "Channel \(i)" : "\(i) · "+name
+        return Desk.channelName(i,label:[first,second,third][i-1])
     }
     private func allowed(_ i:Int) -> Bool {
         !control.busy && Desk.allowed(i,home:home)
@@ -191,13 +275,14 @@ struct DeskView: View {
     private var connection: some View {
         Section("Devices") {
             Picker("Connection", selection: $control.family) {
+                Text("All supported Logitech devices").tag(4)
                 Text("Paired mouse or keyboard").tag(3)
                 Text("Any receiver").tag(0)
                 Text("Bolt").tag(1)
                 Text("Unifying").tag(2)
             }
             .disabled(control.armed)
-            if control.family != 3 {
+            if control.family < 3 {
                 Picker("Receiver slot", selection: $control.slot) {
                     Text("All verified slots").tag(0)
                     ForEach(1...6, id: \.self) { Text("Slot \($0)").tag($0) }
@@ -256,7 +341,8 @@ struct DeskView: View {
         let show = open
         model.monitor.setKeys(enable) { [weak model] channel in
             guard let model, !model.busy else { return }
-            show(id:"desk")
+            if let window = model.deskWindow { window.makeKeyAndOrderFront(nil) }
+            else { show(id:"desk",value:"main") }
             NSApp.activate(ignoringOtherApps:true)
             model.request=channel
         }
@@ -265,8 +351,14 @@ struct DeskView: View {
     }
 
     private var preferences: some View {
-        Section("General") {
+        Section("Startup") {
             LoginSetting(model:control)
+            Toggle("Start in the menu bar", isOn:$minimized)
+            Toggle("Enable configured edges on launch", isOn:$resume)
+            Text("Closing the window keeps Lunifier in the menu bar. Choose Quit Lunifier to stop it.")
+                .foregroundStyle(.secondary)
+        }
+        Section("General") {
             Toggle("Confirm manual switches", isOn: $confirmManual)
             Toggle("Global shortcuts (⌃⌥1, 2, 3)", isOn: Binding(get: { control.globalKeys }, set: configureKeys))
             Picker("Appearance",selection:$theme) {
@@ -303,7 +395,7 @@ struct DeskView: View {
             }
         }
         Section("About") {
-            LabeledContent("Lunifier", value: "3.0 Preview 12")
+            LabeledContent("Lunifier", value: "3.0 Preview 13")
             Link("GitHub and Support", destination: URL(string:"https://github.com/silviuk/Lunifier")!)
         }
     }
@@ -374,30 +466,18 @@ struct DeskView: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(control.destination()) }
         .onChange(of:home) { _,_ in control.sync.stop() }
-        .onAppear { control.sync.suppressEdges = { [weak monitor = control.monitor] in monitor?.guardArrival() }; if keysEnabled && !control.monitor.shortcuts { configureKeys(true) } }
+        .onAppear { if keysEnabled && !control.monitor.shortcuts { configureKeys(true) } }
         .onChange(of: asking) { _, visible in
             if !visible && !control.busy { control.monitor.paused = false }
         }
-        .onDisappear { control.sync.stop(); control.monitor.stop(); control.monitor.paused = false }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.sessionDidResignActiveNotification)) { _ in
-            control.monitor.stop()
-            control.sync.stop()
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidSleepNotification)) { _ in
-            control.monitor.stop()
-            control.sync.stop()
+        .onDisappear {
+            control.deskWindow = nil
+            asking = false
+            if !control.busy { control.monitor.paused = false }
         }
         .onChange(of: control.request, initial: true) { _, i in
             if i > 0 { control.request = 0; ask(i) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
-            control.monitor.stop()
-            control.monitor.screens = NSScreen.screens
-            displayID = ""
-        }
-        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.willSleepNotification)) { _ in
-            control.monitor.stop()
-            control.sync.stop()
-        }
+        .onChange(of:control.pauseID) { _,_ in displayID = ""; asking = false }
     }
 }
