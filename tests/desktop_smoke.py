@@ -8,9 +8,50 @@ app = Adw.Application(application_id="io.github.silviuk.Lunifier.Test")
 app.register(None)
 w = Desk(app)
 w.present()
-stack = w.get_content().get_content()
-for name in ("edges", "link", "settings", "desk"):
-    stack.set_visible_child_name(name)
+
+def settle():
+    loop = GLib.MainLoop()
+    GLib.timeout_add(180, loop.quit)
+    loop.run()
+
+def check_layout():
+    import subprocess
+    from pathlib import Path
+    from gi.repository import Gtk, GdkX11
+    Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+    out = Path("screenshots")
+    out.mkdir(exist_ok=True)
+    for width in (940, 734, 360):
+        w.set_default_size(width, 760)
+        settle()
+        assert w.split.get_collapsed() == (width < 660), (width, w.get_width())
+        for mode, theme in [(1,"light"), (2,"dark")]:
+            w.theme.set_selected(mode)
+            for name, row in w.pages.items():
+                if w.split.get_collapsed():
+                    w.split.set_show_sidebar(True)
+                    settle()
+                row.activate()
+                settle()
+                assert w.stack.get_visible_child_name() == name
+                assert w.split.get_show_sidebar() != w.split.get_collapsed()
+                assert w.get_width() <= width and w.stack.get_width() >= 280
+                if name == "desk":
+                    for widget in [w.provider, w.home, *w.rows]:
+                        ok, bounds = widget.compute_bounds(w)
+                        assert ok and bounds.get_x() >= 0 and bounds.get_x()+bounds.get_width() <= w.get_width()
+                if width == 734 or name == "desk":
+                    xid = GdkX11.X11Surface.get_xid(w.get_surface())
+                    subprocess.run(["import", "-window", str(xid), str(out / f"{name}-{width}-{theme}.png")], check=True)
+    w.set_default_size(940,760)
+    settle()
+
+if os.getenv("LUNIFIER_CAPTURE"):
+    check_layout()
+stack = w.stack
+for name in ("edges", "link", "settings", "diagnostics", "desk"):
+    w.pages[name].activate()
+    assert w.sidebar.get_selected_row() == w.pages[name]
     assert stack.get_visible_child_name() == name
 assert not w.enabled.get_active()
 for theme in [1,2,0]:

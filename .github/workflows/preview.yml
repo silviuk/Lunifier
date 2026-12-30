@@ -172,12 +172,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth dbus-x11 python3-gi python3-xlib python3-hid python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1
+          sudo apt-get install -y xvfb xauth imagemagick dbus-x11 python3-gi python3-xlib python3-hid python3-pytest gir1.2-gtk-4.0 gir1.2-adw-1
           export PYTHONPATH=$PWD/src/linux/lunifier-adwaita
           /usr/bin/python3 -m pytest -q
-          GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/desktop_smoke.py
+          LUNIFIER_CAPTURE=1 GSK_RENDERER=cairo xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/desktop_smoke.py
           bash scripts/package_preview.sh
           tar -C src/linux/lunifier-adwaita --exclude=__pycache__ -czf GNOME.tar.gz lunifier
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GNOME-UI
+          path: screenshots
       - uses: actions/upload-artifact@v4
         with:
           name: GNOME

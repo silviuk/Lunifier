@@ -7,7 +7,7 @@ import threading
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk, GLib
+from gi.repository import Adw, Gtk, GLib, GObject
 from .providers import providers
 from .edge_detector import ScreenEdgeDetector
 from .bt_link import get_local_bluetooth_mac
@@ -21,44 +21,60 @@ PATH = Path(GLib.get_user_config_dir()) / "lunifier3" / "desk.json"
 EDGES = ("Left", "Right", "Top", "Bottom")
 
 
-from .advanced import Advanced
+from .advanced import Advanced, action
 
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3", default_width=690, default_height=760)
+        super().__init__(application=app, title="Lunifier 3", default_width=940, default_height=760)
         self.loading = True
         self.backends = providers()
         self.detector = None
         self.busy = False
         self.closed = False
         self.connect("close-request", self.close_desk)
-        toolbar = Adw.ToolbarView()
-        stack = Adw.ViewStack()
-        toolbar.add_top_bar(Adw.HeaderBar(title_widget=Adw.ViewSwitcher(stack=stack)))
-        toolbar.set_content(stack)
+        self.set_size_request(320, 320)
+        self.stack = Adw.ViewStack()
+        self.sidebar = Gtk.ListBox(css_classes=["navigation-sidebar"])
+        self.pages = {}
+        self.split = Adw.OverlaySplitView(min_sidebar_width=196, max_sidebar_width=236,
+                                          sidebar_width_fraction=0.25)
+        menu = Adw.ToolbarView()
+        menu.add_top_bar(Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Lunifier")))
+        menu.set_content(Gtk.ScrolledWindow(child=self.sidebar, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.split.set_sidebar(menu)
+        self.heading = Adw.WindowTitle()
+        header = Adw.HeaderBar(title_widget=self.heading)
+        toggle = Gtk.ToggleButton(icon_name="sidebar-show-symbolic", tooltip_text="Show sidebar")
+        header.pack_start(toggle)
+        self.split.bind_property("show-sidebar", toggle, "active",
+                                 GObject.BindingFlags.BIDIRECTIONAL | GObject.BindingFlags.SYNC_CREATE)
+        self.split.bind_property("collapsed", toggle, "visible", GObject.BindingFlags.SYNC_CREATE)
+        toolbar = Adw.ToolbarView(content=self.stack)
+        toolbar.add_top_bar(header)
+        self.split.set_content(toolbar)
+        self.toasts = Adw.ToastOverlay(child=self.split)
+        self.set_content(self.toasts)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 660sp"))
+        narrow.add_setter(self.split, "collapsed", True)
+        self.add_breakpoint(narrow)
+        self.sidebar.connect("row-activated", self.navigate)
 
         def tab(key, title, icon):
             content = Adw.PreferencesPage()
-            stack.add_titled_with_icon(content, key, title, icon)
+            self.stack.add_titled_with_icon(content, key, title, icon)
+            row = Gtk.ListBoxRow()
+            line = Gtk.Box(spacing=12, margin_start=10, margin_end=10, margin_top=10, margin_bottom=10)
+            line.append(Gtk.Image(icon_name=icon))
+            line.append(Gtk.Label(label=title))
+            row.set_child(line)
+            self.pages[key] = row
+            self.sidebar.append(row)
             return content
 
-        page = tab("desk", "Desk", "computer-symbolic")
-        self.set_content(toolbar)
-        group = Adw.PreferencesGroup(title="Your desk",
-            description="Choose the channel your mouse or keyboard uses here. Switching works offline.")
+        page = tab("desk", "Dashboard", "user-home-symbolic")
+        group = Adw.PreferencesGroup(title="Easy-Switch")
         page.add(group)
-        self.rows = []
-        for n in range(1, 4):
-            row = Adw.ActionRow(title=f"Channel {n}", activatable=True)
-            row.add_prefix(Gtk.Image(icon_name="video-display-symbolic"))
-            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-            row.connect("activated", self.ask, n)
-            self.rows.append(row)
-            group.add(row)
-        self.stack = stack
-        self.info = Adw.ActionRow(title="Choose another channel or set up a screen edge.", use_markup=False)
-        group.add(self.info)
         try:
             cfg = json.loads(PATH.read_text())
             if not isinstance(cfg, dict):
@@ -73,6 +89,24 @@ class Desk(Adw.ApplicationWindow, Advanced):
             group.add(row)
             return row
 
+        channels = ["Channel 1", "Channel 2", "Channel 3"]
+        self.home = combo(group, "This computer", channels)
+        self.rows = []
+        self.indicators = []
+        for n, label in enumerate(channels, 1):
+            row = Adw.ActionRow(title=label, activatable=True)
+            row.add_prefix(Gtk.Image(icon_name="video-display-symbolic"))
+            indicator = Gtk.Image()
+            row.add_suffix(indicator)
+            row.connect("activated", self.ask, n)
+            self.rows.append(row)
+            self.indicators.append(indicator)
+            group.add(row)
+        self.edge_status = Adw.ActionRow(title="Screen edges", activatable=True)
+        self.edge_status.add_prefix(Gtk.Image(icon_name="view-fullscreen-symbolic"))
+        self.edge_status.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        self.edge_status.connect("activated", lambda *_: self.stack.set_visible_child_name("edges"))
+        group.add(self.edge_status)
         hardware = Adw.PreferencesGroup(title="Devices")
         page.add(hardware)
         # Migrate the original connection IDs. Never resume a removed mode.
@@ -83,24 +117,30 @@ class Desk(Adw.ApplicationWindow, Advanced):
         cfg["Connection"] = old-2 if old>=6 else old
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
                                     "Unifying", "Huawei WYN · discovery only", "Bluetooth only", "USB receivers only", "Solaar"])
+        self.provider.set_use_subtitle(True)
+        self.info = Adw.ActionRow(title="Wake your mouse or keyboard, then check devices.", use_markup=False)
+        hardware.add(self.info)
+        self.info.connect("notify::title", self.show_message)
         scan = Gtk.Button(label="Check devices", valign=Gtk.Align.CENTER)
         scan.connect("clicked", lambda *_: self.run(self.backend().discover))
         hardware.set_header_suffix(scan)
-        edges = Adw.PreferencesGroup(title="Screen edges")
-        tab("edges", "Edges", "video-display-symbolic").add(edges)
-        channels = ["Channel 1", "Channel 2", "Channel 3"]
-        self.home = combo(hardware, "This computer", channels)
+        edge_page = tab("edges", "Screen edges", "video-display-symbolic")
+        edges = Adw.PreferencesGroup(title="Display layout")
+        edge_page.add(edges)
         self.setup_layout(edges,combo,cfg)
         self.edges = [combo(edges, name, ["Off"] + channels) for name in EDGES]
         self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
         edges.add(self.enabled)
-        self.timing(edges,cfg)
+        self.preview = action(edges, "Preview active edges", self.preview_edges)
         self.parked = None
         self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
         edges.add(self.repeat)
         self.repeat.set_active(cfg.get("repeat") is True)
         self.repeat.connect("notify::active",self.update)
         self.repeat.connect("notify::active", lambda row, *_: None if row.get_active() else self.enabled.set_active(False))
+        timing = Adw.PreferencesGroup(title="Timing")
+        edge_page.add(timing)
+        self.timing(timing, cfg)
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
         self.tray = LunifierTray(self.present, self.close)
@@ -108,7 +148,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
             description="Switching works without sync. For pointer position or text, pair in Bluetooth settings. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
         self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
         if not self.no_sync:
-            tab("link", "Bluetooth", "bluetooth-symbolic").add(handoff)
+            link_page = tab("link", "Bluetooth sync", "bluetooth-symbolic")
+            link_page.add(handoff)
         self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
         self.address.set_text(str(cfg.get("peer", "")))
         local = Adw.ActionRow(title="Show this computer’s Bluetooth address", activatable=True)
@@ -127,6 +168,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.link = Adw.SwitchRow(title="Connect over Bluetooth")
         self.copy = Adw.SwitchRow(title="Share plain text after switching",
             subtitle="This can include passwords. Use only with a trusted computer. Resets on exit.")
+        handoff = Adw.PreferencesGroup(title="Sharing")
+        if not self.no_sync:
+            link_page.add(handoff)
         handoff.add(self.link)
         self.align=self.toggle(handoff,cfg,"sync_cursor_position","Move pointer on arrival",True)
         handoff.add(self.copy)
@@ -143,7 +187,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
         hide = Adw.ActionRow(title="Hide in system tray", activatable=True)
         hide.connect("activated", self.hide_tray)
         appearance.add(hide)
-        self.diagnostics(page,combo,cfg)
+        self.diagnostics(page, tab("diagnostics", "Diagnostics", "utilities-system-monitor-symbolic"), combo, cfg)
+        self.stack.connect("notify::visible-child-name", self.sync_sidebar)
+        self.sync_sidebar()
         self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
         for c in self.settings:
             c.connect("notify::selected", self.update)
@@ -155,6 +201,20 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.update()
         if self.resume.get_active() and self.enabled.get_sensitive():
             self.enabled.set_active(True)
+
+    def navigate(self, sidebar, row):
+        self.stack.set_visible_child_name(list(self.pages)[row.get_index()])
+        if self.split.get_collapsed():
+            self.split.set_show_sidebar(False)
+
+    def sync_sidebar(self, *_):
+        key = self.stack.get_visible_child_name()
+        self.sidebar.select_row(self.pages[key])
+        self.heading.set_title(self.stack.get_page(self.stack.get_visible_child()).get_title())
+
+    def show_message(self, row, *_):
+        if self.stack.get_visible_child_name() != "desk":
+            self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(row.get_title())))
 
     def hide_tray(self, *_):
         if self.tray.registered:
@@ -281,6 +341,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         here = self.home.get_selected() + 1
         self.provider.set_sensitive(not self.busy)
         for n, row in enumerate(self.rows, 1):
+            self.indicators[n-1].set_from_icon_name("object-select-symbolic" if n == here else "go-next-symbolic")
             row.set_subtitle("This computer" if n == here else "Switch")
             row.set_sensitive(n != here and mode != 3 and not self.busy)
         Adw.StyleManager.get_default().set_color_scheme(
@@ -320,6 +381,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 detector.notify_switched_out(*self.parked)
             self.detector = detector
             detector.start()
+        self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if x11 else "Requires X11")
 
     def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):
         if detector is self.detector and channel and self.rows[channel-1].get_sensitive():

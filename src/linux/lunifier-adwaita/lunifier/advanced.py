@@ -55,7 +55,7 @@ class Advanced:
         group.add(self.use_display)
         self.host = Adw.EntryRow(title="Computer name")
         self.host.set_text(str(cfg.get("host_name",socket.gethostname()))[:48])
-        group.add(self.host)
+        self.display.set_use_subtitle(True)
         self.host.connect("changed", self.update)
         self.use_display.connect("notify::active", self.update)
         self.display.connect("notify::selected", self.draw_layout)
@@ -78,7 +78,6 @@ class Advanced:
         return row
 
     def timing(self, group, cfg):
-        self.preview = action(group,"Preview active edges",self.preview_edges)
         old = cfg.get("Edge delay")
         default = [350,150,600,1000][old] if type(old) is int and 0<=old<=3 else 350
         self.delay = self.spin(group,cfg,"hold_delay_ms","Edge delay (ms)",50,1500,25,default)
@@ -151,11 +150,12 @@ class Advanced:
         self.draw_layout()
         self.info.set_title("Imported 2.x layout and timing. Review each display before enabling edges.")
 
-    def diagnostics(self, page, combo, cfg):
+    def diagnostics(self, page, diagnostics, combo, cfg):
         group = Adw.PreferencesGroup(title="Startup")
         page.add(group)
         path = Path(GLib.get_user_config_dir()) / "autostart/lunifier3-preview.desktop"
         self.login = Adw.SwitchRow(title="Launch at sign-in", active=path.is_file())
+        group.add(self.host)
         group.add(self.login)
         def change(row, *_):
             try:
@@ -170,15 +170,15 @@ class Advanced:
         self.minimized = self.toggle(group,cfg,"minimized","Start in the tray")
         self.resume = self.toggle(group,cfg,"resume","Enable configured edges on launch")
         action(group,"Import 2.x layout and timing",self.import_layout)
-        group = Adw.PreferencesGroup(title="Diagnostics")
-        page.add(group)
+        group = Adw.PreferencesGroup(title="Activity log")
+        diagnostics.add(group)
         self.level = combo(group,"Logging",["Normal","Debug","Off"])
         self.lines = deque(maxlen=150)
         self.logs = Gtk.TextView(editable=False,monospace=True,wrap_mode=Gtk.WrapMode.WORD_CHAR)
         group.add(Gtk.ScrolledWindow(child=self.logs,min_content_height=180))
         action(group,"Copy logs",lambda:self.get_clipboard().set("\n".join(self.lines)))
         action(group,"Clear view",self.clear_logs)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 5",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 8",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 
