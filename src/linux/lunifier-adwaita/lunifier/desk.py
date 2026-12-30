@@ -145,7 +145,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.prompt = self.share = False
         self.tray = LunifierTray(self.present, self.close)
         handoff = Adw.PreferencesGroup(title="Optional Bluetooth sync",
-            description="Switching works without sync. For pointer position or text, pair in Bluetooth settings. Enter the other computer’s address and channel on both computers. Keep moving the mouse after switching.")
+            description="You can switch channels without pairing the computers. To share text or pointer position, pair them in Bluetooth settings and enter each computer’s details on the other.")
         self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
         if not self.no_sync:
             link_page = tab("link", "Bluetooth sync", "bluetooth-symbolic")
@@ -158,6 +158,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 value = get_local_bluetooth_mac()
                 GLib.idle_add(local.set_subtitle, value or "Check Bluetooth settings.")
             threading.Thread(target=lookup, daemon=True).start()
+        local.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         local.connect("activated", show_address)
         handoff.add(local)
         handoff.add(self.address)
@@ -181,13 +182,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         page = tab("settings", "Settings", "preferences-system-symbolic")
         page.add(appearance)
         self.theme = combo(appearance, "Theme", ["System", "Light", "Dark"])
-        self.keys = Adw.SwitchRow(title="Global shortcuts · Ctrl + Alt + 1, 2, 3")
+        self.keys = Adw.SwitchRow(title="Global shortcuts")
         self.keys.connect("notify::active", self.toggle_keys)
         appearance.add(self.keys)
         hide = Adw.ActionRow(title="Hide in system tray", activatable=True)
+        hide.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         hide.connect("activated", self.hide_tray)
         appearance.add(hide)
-        self.diagnostics(page, tab("diagnostics", "Diagnostics", "utilities-system-monitor-symbolic"), combo, cfg)
+        self.diagnostics(page, tab("diagnostics", "Diagnostics", "view-list-symbolic"), combo, cfg)
         self.stack.connect("notify::visible-child-name", self.sync_sidebar)
         self.sync_sidebar()
         self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
@@ -234,7 +236,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 row.set_active(False)
 
     def shortcut(self, channel):
-        if self.closed or self.prompt or not self.rows[channel-1].get_sensitive():
+        if self.closed or self.prompt or not self.rows[channel-1].get_activatable():
             return
         self.present()
         self.ask(self.rows[channel-1], channel)
@@ -341,9 +343,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         here = self.home.get_selected() + 1
         self.provider.set_sensitive(not self.busy)
         for n, row in enumerate(self.rows, 1):
+            if n == here:
+                row.add_css_class("accent")
+            else:
+                row.remove_css_class("accent")
             self.indicators[n-1].set_from_icon_name("object-select-symbolic" if n == here else "go-next-symbolic")
             row.set_subtitle("This computer" if n == here else "Switch")
-            row.set_sensitive(n != here and mode != 3 and not self.busy)
+            row.set_activatable(n != here and mode != 3 and not self.busy)
+            row.set_sensitive(mode != 3 and not self.busy)
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
@@ -360,7 +367,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
         self.refresh_link(x11, mode, here)
         self.keys.set_sensitive(x11)
-        self.keys.set_subtitle("" if x11 else "Global shortcuts require X11.")
+        self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if x11 else "Global shortcuts require X11.")
         self.preview.set_sensitive(x11)
         allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and x11
         self.enabled.set_sensitive(allowed)
@@ -384,14 +391,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if x11 else "Requires X11")
 
     def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):
-        if detector is self.detector and channel and self.rows[channel-1].get_sensitive():
+        if detector is self.detector and channel and self.rows[channel-1].get_activatable():
             if self.repeat.get_active():
                 self.parked = (edge, x, y)
             self.switch(self.backend(), channel, edge, ratio)
         return False
 
     def ask(self, row, channel):
-        if self.prompt or not row.get_sensitive() or self.closed:
+        if self.prompt or not row.get_activatable() or self.closed:
             return
         self.prompt = True
         self.enabled.set_active(False)
@@ -404,7 +411,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         backend = self.backend()
         def answer(_, response):
             self.prompt = False
-            if response == "send" and row.get_sensitive():
+            if response == "send" and row.get_activatable():
                 self.switch(backend, channel)
         dialog.connect("response", answer)
         dialog.present(self)

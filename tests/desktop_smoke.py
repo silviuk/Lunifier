@@ -62,7 +62,8 @@ for theme in [1,2,0]:
         assert Adw.StyleManager.get_default().get_dark() == (theme==2)
 for i in range(3):
     w.home.set_selected(i)
-    assert [row.get_sensitive() for row in w.rows] == [j != i for j in range(3)]
+    assert w.rows[i].has_css_class("accent")
+    assert [row.get_activatable() for row in w.rows] == [j != i for j in range(3)]
 from unittest.mock import patch
 with patch("lunifier.desk.ScreenEdgeDetector") as detector:
     w.edges[0].set_selected(2)
@@ -111,10 +112,10 @@ with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEd
     assert not w.share and w.peer is None
     link.stop.assert_called_once()
 w.provider.set_selected(3)
-assert not any(row.get_sensitive() for row in w.rows)
+assert not any(row.get_activatable() for row in w.rows)
 for mode in (4,5,6):
     w.provider.set_selected(mode)
-    assert w.rows[0].get_sensitive() and not w.rows[2].get_sensitive()
+    assert w.rows[0].get_activatable() and not w.rows[2].get_activatable()
     assert w.peer is None
 w.provider.set_selected(1)
 w.edges[0].set_selected(1)
