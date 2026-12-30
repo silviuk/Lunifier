@@ -35,7 +35,7 @@ if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
 $setupDir = Join-Path $distDir "$targetDirName-thin"
-if ($Preview3) { $setupDir = Join-Path $distDir "rc1-thin" }
+if ($Preview3) { $setupDir = Join-Path $distDir "rc2-thin" }
 # Match DesktopInstalled in installer.iss even when DOTNET_ROOT points to an older SDK.
 & $dotnetExe @buildArgs --self-contained false -p:AppHostDotNetSearch=Global -o $setupDir
 if ($LASTEXITCODE -ne 0) {
@@ -87,7 +87,7 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 $hash = (Get-FileHash $runtime -Algorithm SHA256).Hash
 $defines = @("/DMyAppVersion=$version", "/DSourceDir=$setupDir", "/DRuntimeUrl=$url", "/DRuntimeHash=$hash")
-if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3.0 RC1") }
+if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3.0 RC2") }
 & $isccExe /Q @defines "/DOutputBaseFilename=$outBase" $issPath
 if ($LASTEXITCODE) { throw 'Setup compilation failed' }
 if ($TestRuntimeDownload) {

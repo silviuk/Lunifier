@@ -44,7 +44,7 @@ Write-Host "[2/4] Preparing AppxManifest.xml..." -ForegroundColor Yellow
 $manifestContent = Get-Content $ManifestPath -Raw
 if ($Preview3) {
     if ($isNoBtSync) { throw 'Use the preview installer for No Sync' }
-    $manifestContent = $manifestContent.Replace('SilviuVlasceanu.Lunifier"','SilviuVlasceanu.LunifierPreview3"').Replace('Lunifier.exe','Lunifier3.exe').Replace('>Lunifier<','>Lunifier 3.0 RC1<').Replace('Name="Lunifier"','Name="Lunifier 3.0 RC1"')
+    $manifestContent = $manifestContent.Replace('SilviuVlasceanu.Lunifier"','SilviuVlasceanu.LunifierPreview3"').Replace('Lunifier.exe','Lunifier3.exe').Replace('>Lunifier<','>Lunifier 3.0 RC2<').Replace('Name="Lunifier"','Name="Lunifier 3.0 RC2"')
 }
 
 # Strictly replace Version only within the Identity element to preserve <?xml version="1.0"?> and MinVersion

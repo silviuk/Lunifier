@@ -1,4 +1,4 @@
-# Lunifier 3.0 RC1 for Windows and Linux
+# Lunifier 3.0 for Windows (RC2) and Linux (RC1)
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -15,12 +15,12 @@ New setups rearm after the pointer returns. Turn off **Rearm after the pointer r
 
 Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
-## Install RC1
+## Install Lunifier
 
-[Download RC1](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.1). Close any running copy before starting RC1. It uses the 3.x preview settings and keeps your 2.x settings separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
+Close any running copy before starting. Lunifier uses the 3.x preview settings and keeps your 2.x settings separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
 
-- **Windows x64** — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
-- **Ubuntu 24.04** — In the download folder, run `sudo apt install ./Lunifier-3-rc1-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
+- [**Windows x64 RC2**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.2) — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
+- [**Ubuntu 24.04 RC1**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.1) — In the download folder, run `sudo apt install ./Lunifier-3-rc1-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
 
 ### GNOME Wayland
 
@@ -36,7 +36,7 @@ We tested GNOME Shell 46 in a virtual Wayland session. Later GNOME versions stil
 
 ## Optional extras
 
-To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. RC1 stores its settings separately.
+To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. Lunifier 3 stores its settings separately.
 
 **Bluetooth sync** is optional on Windows, Linux X11 and GNOME Wayland with the extension. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
