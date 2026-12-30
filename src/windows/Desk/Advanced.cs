@@ -24,7 +24,59 @@ sealed partial class PanelView {
     readonly ComboBox level=Choice("Logging",["Normal","Debug","Off"]);
     readonly TextBox logs=new(){IsReadOnly=true,AcceptsReturn=true,Height=190,TextWrapping=TextWrapping.Wrap};
     readonly Dictionary<string,MonitorEdgeConfig> maps=new();
-    readonly List<MonitorInfo> monitors=MonitorManager.GetMonitors();
+    List<MonitorInfo> monitors=MonitorManager.GetMonitors();
+    [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
+    struct DisplayDevice {
+        public int size;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string name;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string description;
+        public int flags;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string id;
+        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] public string key;
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern bool EnumDisplayDevicesW(string output,int index,ref DisplayDevice device,int flags);
+    static string DisplayKey(MonitorInfo m) {
+        var device=new DisplayDevice{size=Marshal.SizeOf<DisplayDevice>()};
+        if(m.Output.Length>0 && EnumDisplayDevicesW(m.Output,0,ref device,1) && !string.IsNullOrEmpty(device.id))
+            return device.id;
+        return $"{m.Output}:{m.Left}:{m.Top}:{m.Width}:{m.Height}";
+    }
+    string[] outputKeys=[];
+    Dictionary<string,MonitorEdgeConfig> outputs=new();
+    Dictionary<string,MonitorEdgeConfig> RememberDisplays(){
+        for(int i=0;i<outputKeys.Length;i++)
+            if(maps.TryGetValue(i.ToString(),out var config))outputs[outputKeys[i]]=config;
+        return outputs;
+    }
+    void MatchDisplays(){
+        if(outputs.Count==0)return;
+        maps.Clear();
+        for(int i=0;i<outputKeys.Length;i++){
+            var config=outputs.GetValueOrDefault(outputKeys[i]);
+            maps[i.ToString()]=config?.Edges!=null ? new MonitorEdgeConfig {
+                Enabled=config.Enabled,
+                Edges=edges.Keys.ToDictionary(e=>e,e=>config.Edges.TryGetValue(e,out var ch) && ch is >=1 and <=3 ? ch:null)
+            } : new MonitorEdgeConfig{Enabled=false};
+        }
+        DrawLayout();
+    }
+    void RefreshDisplays(){
+        if(closed || loading)return;
+        enabled.IsOn=false;
+        Stop();
+        RememberDisplays();
+        loading=true;
+        try {
+            monitors=MonitorManager.GetMonitors();
+            outputKeys=monitors.Select(DisplayKey).ToArray();
+            display.ItemsSource=monitors.Select(m=>m.Name).ToArray();
+            display.SelectedIndex=0;
+            MatchDisplays();
+        } finally { loading=false; }
+        Update();
+        status.Text="Review your displays before turning edges back on.";
+    }
     bool loading=true;
     int selected;
     const string startupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -91,11 +143,12 @@ sealed partial class PanelView {
             var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Lunifier","config.json");
             var cfg=JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(file))??throw new InvalidDataException();
             enabled.IsOn=false; linkToggle.IsOn=false; resume.IsOn=false;
-            Restore(cfg,true); Update();
+            outputs.Clear(); Restore(cfg,true); Update();
             status.Text="Imported 2.x layout and timing. Review each display before enabling edges.";
         } catch {status.Text="Couldn’t load the 2.x settings."; }
     }
     void SetupAdvanced() {
+        outputKeys=monitors.Select(DisplayKey).ToArray();
         display.ItemsSource=monitors.Select(m=>m.Name).ToArray();
         display.SelectedIndex=0;
         port.SelectedIndex=4;
@@ -147,7 +200,7 @@ sealed partial class PanelView {
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 Preview 7 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 Preview 11 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

@@ -59,7 +59,7 @@ static bool directDevice(IOHIDDeviceRef device, int pid) {
         IOHIDDeviceConformsTo(device,0xff43,0x0202);
 }
 
-int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected) {
+int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, DeviceReport report, void *context) {
     if (channel<0 || channel>3 || family<0 || family>3 || selected<0 || selected>6) return -1;
     IOHIDManagerRef manager = IOHIDManagerCreate(NULL,0);
     if (!manager) return -1;
@@ -96,10 +96,22 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected) {
         result=0;
         for(int i=0;i<pairedCount;i++) {
             int value=useDevice(paired[i],channel,0,true);
+            char name[256]={0};
+            CFTypeRef product=IOHIDDeviceGetProperty(paired[i],CFSTR(kIOHIDProductKey));
+            if(product && CFGetTypeID(product)==CFStringGetTypeID() &&
+               !CFStringGetCString((CFStringRef)product,name,sizeof name,kCFStringEncodingUTF8)) name[0]=0;
+            report(context,name[0]?name:"Logitech device","Bluetooth",0,value);
             if(value<0 || (channel && !value)) { result=-3; break; }
             result+=value;
         }
-    } else if(target) result=useDevice(target,channel,selected,false);
+    } else if(target) {
+        result=useDevice(target,channel,selected,false);
+        int pid=property(target,CFSTR(kIOHIDProductIDKey));
+        const char *type=(pid==0xc548 || pid==0xc547)?"Bolt":"Unifying";
+        for(int i=1;i<=6;i++)
+            if((result>0 && (result & (1<<(i-1)))) || selected==i)
+                report(context,"Receiver",type,i,result);
+    }
 done:
     if(devices) CFRelease(devices);
     CFRelease(manager);

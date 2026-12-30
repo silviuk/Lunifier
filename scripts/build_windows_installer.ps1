@@ -3,6 +3,7 @@ param (
     [switch]$NoBtSync,
     [switch]$Preview3,
     [switch]$InstallerOnly,
+    [string]$CompilerPath,
     [switch]$TestRuntimeDownload
 )
 $ErrorActionPreference = "Stop"
@@ -43,6 +44,7 @@ if ($LASTEXITCODE -ne 0) {
 # 2. Compile Inno Setup Installer
 Write-Host "[2/3] Compiling Inno Setup Installer..." -ForegroundColor Yellow
 $isccCandidates = @(
+    $CompilerPath,
     "$env:LocalAppData\Programs\Inno Setup 6\ISCC.exe",
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
     "C:\Program Files\Inno Setup 6\ISCC.exe"
@@ -50,7 +52,7 @@ $isccCandidates = @(
 
 $isccExe = $null
 foreach ($cand in $isccCandidates) {
-    if (Test-Path $cand) {
+    if ($cand -and (Test-Path -LiteralPath $cand -PathType Leaf)) {
         $isccExe = $cand
         break
     }

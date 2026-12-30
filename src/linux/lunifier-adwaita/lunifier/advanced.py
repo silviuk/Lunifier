@@ -4,7 +4,7 @@ import socket
 import sys
 from pathlib import Path
 from collections import deque
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, GLib, Gtk, Gio
 from .monitors import get_monitors
 from .overlay import BorderOverlayManager
 from .logger import add_log_listener, remove_log_listener, set_log_level
@@ -44,11 +44,113 @@ def action(group, name, fn):
 
 
 class Advanced:
+    def edge_map(self, group, cfg):
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=6, row_spacing=6,
+                        margin_top=10, margin_bottom=10, margin_start=6, margin_end=6)
+        center = Gtk.Image(icon_name="video-display-symbolic", pixel_size=32)
+        grid.attach(center, 2, 1, 1, 1)
+        rows = []
+        for side, (col, row) in zip(SIDES, [(0,1), (3,1), (1,0), (1,2)]):
+            box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
+            picker = Adw.ComboRow(title=side.title(), use_subtitle=True,
+                                  model=Gtk.StringList.new(["Off","1","2","3"]))
+            value = cfg.get(side.title())
+            picker.set_selected(value if type(value) is int and value in range(4) else 0)
+            rows.append(picker)
+            box.append(picker)
+            grid.attach(box, col, row, 2 if row == 1 else 3, 1)
+        holder = Adw.PreferencesRow(activatable=False, selectable=False)
+        holder.set_child(grid)
+        group.add(holder)
+        return rows
+
+    def display_keys(self):
+        outputs = list(self.get_display().get_monitors())
+        keys = []
+        for m in self.monitors:
+            key = f"geometry:{m.left}:{m.top}:{m.width}:{m.height}"
+            for output in outputs:
+                rect, scale = output.get_geometry(), output.get_scale_factor()
+                if (rect.x*scale, rect.y*scale, rect.width*scale, rect.height*scale) == (m.left,m.top,m.width,m.height):
+                    if output.get_connector():
+                        key = f"{output.get_connector()}:{output.get_manufacturer()}:{output.get_model()}"
+                    break
+            keys.append(key)
+        return keys
+
+    def restore_outputs(self):
+        self.output_keys = self.display_keys()
+        if self.saved_outputs:
+            self.maps = {str(i): self.saved_outputs.get(key, {"enabled":False, "edges":{}})
+                         for i,key in enumerate(self.output_keys)}
+
+    def watch_displays(self):
+        self.refresh_id = 0
+        self.signals = []
+        outputs = self.get_display().get_monitors()
+        self.signals.append((outputs, outputs.connect("items-changed", self.queue_refresh)))
+        for output in outputs:
+            for prop in ("geometry", "scale-factor"):
+                self.signals.append((output, output.connect("notify::"+prop, self.queue_refresh)))
+        self.subscriptions = []
+        for bus, interface, signal in [(Gio.BusType.SESSION,"org.gnome.ScreenSaver","ActiveChanged"),
+                                       (Gio.BusType.SYSTEM,"org.freedesktop.login1.Manager","PrepareForSleep")]:
+            try:
+                connection = Gio.bus_get_sync(bus, None)
+                token = connection.signal_subscribe(interface.removesuffix(".Manager"), interface, signal,
+                    None, None, Gio.DBusSignalFlags.NONE, self.session_changed)
+                self.subscriptions.append((connection,token))
+            except GLib.Error:
+                pass
+
+    def session_changed(self, conn, sender, path, interface, signal, params, *_):
+        if not self.closed:
+            self.enabled.set_active(False)
+            if not params.unpack()[0]:
+                self.queue_refresh()
+
+    def queue_refresh(self, *_):
+        if self.closed:
+            return
+        self.enabled.set_active(False)
+        if self.refresh_id:
+            GLib.source_remove(self.refresh_id)
+        self.refresh_id = GLib.timeout_add(450, self.refresh_outputs)
+
+    def refresh_outputs(self):
+        self.refresh_id = 0
+        self.unwatch_displays()
+        self.loading = True
+        self.monitors = get_monitors()
+        self.restore_outputs()
+        self.display.set_model(Gtk.StringList.new([m.name for m in self.monitors]))
+        self.display.set_selected(0)
+        self.watch_displays()
+        self.draw_layout()
+        self.info.set_title("Review your display layout before turning edges back on.")
+        return False
+
+    def unwatch_displays(self):
+        if self.refresh_id:
+            GLib.source_remove(self.refresh_id)
+        for obj, token in self.signals:
+            obj.disconnect(token)
+        for conn, token in self.subscriptions:
+            conn.signal_unsubscribe(token)
+
     def setup_layout(self, group, combo, cfg):
         self.loading = True
         self.overlay = BorderOverlayManager(self)
         self.monitors = get_monitors()
         self.maps = clean_maps(cfg.get("monitor_configs"))
+        self.saved_outputs = {}
+        raw = cfg.get("outputs")
+        if isinstance(raw, dict):
+            for key, value in raw.items():
+                clean = clean_maps({"0": value})
+                if "0" in clean:
+                    self.saved_outputs[key] = clean["0"]
+        self.restore_outputs()
         self.display = combo(group, "Display", [m.name for m in self.monitors])
         self.display.set_selected(0)
         self.use_display = Adw.SwitchRow(title="Use this display", active=True)
@@ -87,6 +189,8 @@ class Advanced:
         self.timeout = self.spin(group,cfg,"knock_timeout_ms","Second touch within (ms)",200,5000,100,1000)
 
     def draw_layout(self, *_):
+        if _ and self.loading:
+            return
         self.loading = True
         data = self.maps.get(str(self.display.get_selected()), {})
         self.use_display.set_active(data.get("enabled", True))
@@ -103,6 +207,10 @@ class Advanced:
             row.set_sensitive(self.use_display.get_active())
         self.timeout.set_sensitive(self.knock.get_active())
         cfg.update({k:int(row.get_value()) for k,row in self.numbers.items()})
+        for i,key in enumerate(self.output_keys):
+            if str(i) in self.maps:
+                self.saved_outputs[key] = self.maps[str(i)]
+        cfg["outputs"] = self.saved_outputs
         cfg.update(monitor_configs=self.maps, host_name=self.host.get_text(), knock_enabled=self.knock.get_active(),
                    sync_cursor_position=self.align.get_active(), resume=self.resume.get_active(),
                    repeat=self.repeat.get_active(), minimized=self.minimized.get_active())
@@ -136,6 +244,7 @@ class Advanced:
         self.resume.set_active(False)
         self.link.set_active(False)
         self.disconnect_peer()
+        self.saved_outputs.clear()
         self.maps = clean_maps(raw.get("monitor_configs"))
         if "0" not in self.maps:
             self.maps.update(clean_maps({"0":{"edges":raw.get("edge_channels",{})}}))
@@ -186,7 +295,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 8",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 Preview 11",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

@@ -65,6 +65,16 @@ sealed partial class PanelView
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
+        if(!repeat.IsOn || !confirm.IsOn)throw new Exception("New defaults");
+        names[1].Text="Office";
+        await Task.Delay(150);
+        if(!tiles[1].label.Text.Contains("Office"))throw new Exception("Channel label");
+        ShowResults("Test mouse · Bluetooth · Ready\nTest keyboard · Bolt · Ready");
+        if(deviceRows.Children.Count!=2)throw new Exception("Device list");
+        deviceRows.Children.Clear();
+        status.Text="Wake your mouse or keyboard, then check devices.";
+        names[1].Text="";
+        await Task.Delay(150);
         await CheckLayout();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
@@ -81,6 +91,19 @@ sealed partial class PanelView
         Restore(imported,true);Update();
         if(!knock.IsOn || span.Value!=80 || delay.Value!=225 || edges["right"].SelectedIndex!=3 ||
             maps["1"].Enabled || !enabled.IsEnabled || copy.IsOn)throw new Exception("Layout import");
+        var actualKeys=outputKeys;
+        outputKeys=["primary","secondary"];
+        RememberDisplays();
+        outputKeys=["secondary","primary"];
+        MatchDisplays();
+        if(useDisplay.IsOn || maps["1"].Edges["right"]!=3)throw new Exception("Display reorder");
+        outputKeys=["primary","secondary"];
+        MatchDisplays();
+        outputKeys=actualKeys;
+        enabled.IsOn=true;
+        await Run(()=>Task.FromResult("Mouse · Bluetooth · Ready"));
+        if(!enabled.IsOn)throw new Exception("Scan disabled edges");
+        enabled.IsOn=false;
         useDisplay.IsOn=false;
         if(enabled.IsEnabled)throw new Exception("Disabled monitor");
         var reply=new byte[20];
@@ -106,24 +129,29 @@ sealed partial class PanelView
         if(!IsLogitech || channels[home.SelectedIndex].IsEnabled || peer!=null)throw new Exception("Offline mode");
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=false);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null);
 
     static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     public PanelView()
     {
         BuildShell();
+        repeat.IsOn=true;
         Tab("Dashboard","\uE80F");
         Card("Easy-Switch","\uE8C8");
         body.Children.Add(home);
         for(int i=1;i<=3;i++)AddChannel(i);
         body.Children.Add(channelGrid);
-        body.Children.Add(edgeSummary);
+        var goEdges=new Button{Content=edgeSummary};
+        goEdges.Click+=(_,_)=>Select(1);
+        body.Children.Add(goEdges);
         Card("Devices","\uE772");
         body.Children.Add(provider);
-        scan.Click+=async (_,_)=>{ enabled.IsOn=false; await Run(()=>Backend().Discover()); };
+        scan.Click+=async (_,_)=>await Run(()=>Backend().Discover());
+        provider.SelectionChanged+=(_,_)=>deviceRows.Children.Clear();
         body.Children.Add(scan);
         body.Children.Add(status);
+        body.Children.Add(deviceRows);
         AutomationProperties.SetLiveSetting(status,Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         status.RegisterPropertyChangedCallback(TextBlock.TextProperty,(_,_)=>tip.Text=activeTab==0?string.Empty:status.Text);
         Tab("Screen edges","\uE7F4");
@@ -133,6 +161,7 @@ sealed partial class PanelView
             var c=Choice(edge,["Off","Channel 1","Channel 2","Channel 3"]);
             layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
         }
+        AddEdgeMap();
         body.Children.Add(layout);
         body.Children.Add(enabled);
         body.Children.Add(ActionButton("Preview active edges",PreviewEdges));
@@ -149,6 +178,10 @@ sealed partial class PanelView
         Card("Appearance and shortcuts","\uE790");
         var shortcutsPanel=body;
         body.Children.Add(theme);
+        body.Children.Add(confirm);
+        body.Children.Add(hotkeys);
+        Card("Channel names","\uE8AC");
+        foreach(var name in names)body.Children.Add(name);
         Diagnostics();
         body=shortcutsPanel;
         Select(0);
@@ -164,8 +197,18 @@ sealed partial class PanelView
                 if(p.Layout!=null)Restore(p.Layout,false);
                 resume.IsOn=p.Resume && p.Provider==ProviderId(provider.SelectedIndex);
                 repeat.IsOn=p.Repeat;
+                confirm.IsOn=p.Confirm;
+                hotkeys.IsOn=p.Shortcuts;
+                for(int i=0;i<3;i++)names[i].Text=p.Names?.ElementAtOrDefault(i)??"";
+                if(p.Outputs!=null) {
+                    outputs=p.Outputs;
+                    MatchDisplays();
+                }
             }
         } catch {status.Text="Couldn’t load the preview settings.";}
+        Rename();
+        foreach(var name in names)name.TextChanged+=(_,_)=>{Rename(); Save();};
+        confirm.Toggled+=(_,_)=>Save();
         foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
         theme.SelectionChanged+=(_,_)=>Save();
         delay.ValueChanged+=(_,_)=>Update();
@@ -191,7 +234,7 @@ sealed partial class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays())));
         } catch {status.Text="Couldn’t save your layout.";}
     }
     public void Stop() { detector?.Stop(); detector=null; }
@@ -216,12 +259,12 @@ sealed partial class PanelView
         if(!enabled.IsEnabled) enabled.IsOn=false;
         PaintChannels();
         scan.IsEnabled=!busy;
-        if(!enabled.IsOn || busy)return;
+        if(!enabled.IsOn || busy || prompt || Testing)return;
 
         var current=new EdgeDetector(config);
         if(parked is {} pos) current.NotifySwitchedOut(pos.Edge,pos.X,pos.Y);
         current.OnTriggerCallback=(edge,x,y,ratio,mid,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is int target) {
+            if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is >=1 and <=3 && requested is int target) {
                 if(repeat.IsOn) parked=(edge,x,y);
                 await Switch(target,false,edge,ratio);
             }
@@ -232,22 +275,23 @@ sealed partial class PanelView
     async Task Run(Func<Task<string>> operation) {
         if(busy || closed)return;
         busy=true; Update(); status.Text="Working…";
-        try {status.Text=await operation();}
+        try {ShowResults(await operation());}
         catch(Exception ex){status.Text="Couldn’t complete the request. "+ex.Message;}
         finally {busy=false;Update();}
     }
     async Task Switch(int channel,bool manual,string edge="manual",double ratio=0.5) {
         if(prompt || closed || !channels[channel-1].IsEnabled)return;
-        if(busy)return;
-        if(manual || !repeat.IsOn)enabled.IsOn=false;
+        if(busy || Testing)return;
         var backend=Backend();
-        if(manual) {
-            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to channel {channel}?",
+        if(manual && confirm.IsOn) {
+            var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to {ChannelName(channel-1)}?",
                 Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
-            prompt=true;
+            prompt=true; Stop();
             try { if(await ask.ShowAsync()!=ContentDialogResult.Primary)return; }
-            finally {prompt=false;}
+            finally {prompt=false;Update();}
+            if(closed || busy || !channels[channel-1].IsEnabled)return;
         }
+        if(!repeat.IsOn)enabled.IsOn=false;
         var link=peer;
         bool sharing=share;
         bool position=align.IsOn && edge!="manual";
@@ -264,6 +308,9 @@ sealed partial class PanelView
                 });
             return result;
         });
-        if(!success && !closed)enabled.IsOn=false;
+        if(!success && !closed){
+            enabled.IsOn=false;
+            if(deviceRows.Children.Count>0)status.Text="Some devices did not switch. Check them before trying again.";
+        }
     }
 }

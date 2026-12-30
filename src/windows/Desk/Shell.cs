@@ -98,7 +98,7 @@ sealed partial class PanelView {
         page.Padding=new Thickness(pad,18,pad,26);
         int columns=channelGrid.ActualWidth<365?1:3;
         Arrange(channelGrid,columns);
-        Arrange(layout,scroll.ActualWidth<375?1:2);
+
     }
     static void Arrange(Grid grid,int columns) {
         int count=grid.Children.Count;
@@ -172,6 +172,61 @@ sealed partial class PanelView {
             border.BorderBrush=Stroke;
         });
     }
+    readonly TextBox[] names = Enumerable.Range(1,3).Select(i=>new TextBox { Header=$"Channel {i}", MaxLength=32 }).ToArray();
+    readonly ToggleSwitch hotkeys=new(){Header="Global shortcuts · Ctrl + Alt + 1, 2, 3"};
+    readonly ToggleSwitch confirm=new(){Header="Confirm manual switches",IsOn=true};
+    readonly StackPanel deviceRows=new(){Spacing=8};
+    string ChannelName(int index) => string.IsNullOrWhiteSpace(names[index].Text)
+        ? $"Channel {index+1}" : $"{index+1} · {names[index].Text.Trim()}";
+    void Rename() {
+        var old=loading;
+        loading=true;
+        var labels=Enumerable.Range(0,3).Select(ChannelName).ToArray();
+        for(int i=0;i<3;i++){
+            tiles[i].label.Text=labels[i];
+            AutomationProperties.SetName(channels[i],labels[i]);
+        }
+        foreach(var c in edges.Values.Append(home).Append(remote)){
+            int index=c.SelectedIndex;
+            c.ItemsSource=c==home || c==remote ? labels : new[]{"Off"}.Concat(labels).ToArray();
+            c.SelectedIndex=index;
+        }
+        loading=old;
+        PaintChannels();
+    }
+    void ShowResults(string message) {
+        deviceRows.Children.Clear();
+        var lines=message.Split('\n');
+        if(!IsLogitech || lines.Any(line=>!line.Contains(" · "))) {status.Text=message;return;}
+        status.Text=lines.Any(line=>line.EndsWith("Sent"))?"Last switch request":"Device status";
+        foreach(var line in lines){
+            var parts=line.Split(" · ",2);
+            var row=new StackPanel{Spacing=3};
+            row.Children.Add(Title(parts[0],14));
+            row.Children.Add(Label(parts[1]));
+            deviceRows.Children.Add(row);
+        }
+    }
+    void AddEdgeMap() {
+        for(int i=0;i<3;i++){
+            layout.ColumnDefinitions.Add(new(){Width=i==1 ? new GridLength(34) : new GridLength(1,GridUnitType.Star)});
+            layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
+        }
+        foreach(var (side,col,row) in new[]{("top",0,0),("left",0,1),("right",2,1),("bottom",0,2)}){
+            var box=edges[side];
+            Grid.SetColumn(box,col);
+            Grid.SetRow(box,row);
+            if(row!=1){
+                Grid.SetColumnSpan(box,3);
+                box.MaxWidth=210;
+            }
+        }
+        var screen=Icon("\uE7F4",28);
+        Grid.SetRow(screen,1);
+        Grid.SetColumn(screen,1);
+        layout.Children.Add(screen);
+        paint.Add(()=>screen.Foreground=Accent);
+    }
     void AddChannel(int i) {
         var button=new Button{HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
             MinWidth=0,Padding=new Thickness(0),BorderThickness=new Thickness(0),CornerRadius=new CornerRadius(9)};
@@ -199,7 +254,7 @@ sealed partial class PanelView {
             t.label.Foreground=Brush(Dark?0xfafafau:0x202024u);
             t.detail.Foreground=local?Accent:Muted;
             t.detail.Text=local?"This computer":"Switch →";
-            AutomationProperties.SetName(channels[i],$"Channel {i+1}, {t.detail.Text}");
+            AutomationProperties.SetName(channels[i],$"{ChannelName(i)}, {t.detail.Text}");
         }
         edgeSummary.Text=enabled.IsOn?"Edge switching is on":"Edge switching is off";
         edgeSummary.Foreground=enabled.IsOn?Accent:Muted;

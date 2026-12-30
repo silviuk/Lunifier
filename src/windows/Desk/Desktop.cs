@@ -35,6 +35,10 @@ sealed class Desktop : IDisposable
     [DllImport("user32",CharSet=CharSet.Unicode)] static extern bool AppendMenuW(nint menu,uint flags,nuint id,string text);
     [DllImport("user32")] static extern bool GetCursorPos(out System.Drawing.Point point);
     [DllImport("user32")] static extern int TrackPopupMenu(nint menu,uint flags,int x,int y,int reserved,nint owner,nint rect);
+    [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint window,int flags);
+    [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint window);
+    readonly Action changed;
+    readonly Func<int,string> label;
     readonly Func<bool> running;
     readonly Window window;
     readonly Action<int> select;
@@ -43,12 +47,14 @@ sealed class Desktop : IDisposable
     IconData icon;
     public bool Available {get;}
     readonly List<int> keys=new();
-    public Desktop(Window window,Action<int> select,Func<bool> running) {
+    public Desktop(Window window,Action<int> select,Func<bool> running,Action changed,Func<int,string> label) {
+        this.changed=changed; this.label=label;
         this.running=running;
         this.window=window; this.select=select;
         hwnd=WinRT.Interop.WindowNative.GetWindowHandle(window);
         proc=Message;
         if(!SetWindowSubclass(hwnd,proc,19,0)) return;
+        WTSRegisterSessionNotification(hwnd,0);
         icon=new IconData {size=(uint)Marshal.SizeOf<IconData>(),hwnd=hwnd,id=19,flags=7,message=0x8080,
             icon=ExtractIconW(0,Environment.ProcessPath!,0),tip="Open Lunifier 3",info="",title=""};
         Available=Shell_NotifyIconW(0,ref icon);
@@ -65,6 +71,9 @@ sealed class Desktop : IDisposable
         return true;
     }
     nint Message(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
+        // Display topology, DPI, suspend/resume and session lock/unlock.
+        if(m==0x7e || m==0x2e0 || (m==0x218 && w is 4 or 7 or 18) || (m==0x2b1 && w is 7 or 8))
+            window.DispatcherQueue.TryEnqueue(()=>changed());
         if((m==0x8080 && l is 0x202 or 0x205) || (m==0x312 && keys.Contains((int)w))) {
             window.DispatcherQueue.TryEnqueue(()=>{
                 if(m==0x8080 && l==0x205 && GetCursorPos(out var point)) {
@@ -74,10 +83,15 @@ sealed class Desktop : IDisposable
                         try {
                             AppendMenuW(menu,0,1,"Show Lunifier");
                             AppendMenuW(menu,0,2,running()?"Stop edge switching":"Start edge switching");
+                            for(int i=0;i<3;i++)AppendMenuW(menu,0,(nuint)(4+i),label(i).Replace("&","&&"));
                             AppendMenuW(menu,0,3,"Exit");
                             SetForegroundWindow(hwnd);
                             command=TrackPopupMenu(menu,0x102,point.X,point.Y,0,hwnd,0);
                         } finally {DestroyMenu(menu);}
+                        if(command>=4 && command<=6) {
+                            window.AppWindow.Show();window.Activate();
+                            select(command-3); return;
+                        }
                         if(command==0)return;
                         if(command==3){window.Close();return;}
                         if(command==2){select(0);if(running())return;}
@@ -97,6 +111,7 @@ sealed class Desktop : IDisposable
         Shortcuts(false);
         if(Available)Shell_NotifyIconW(2,ref icon);
         if(icon.icon>1)DestroyIcon(icon.icon);
+        WTSUnRegisterSessionNotification(hwnd);
         RemoveWindowSubclass(hwnd,proc,19);
     }
 }

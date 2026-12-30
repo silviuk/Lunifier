@@ -54,6 +54,13 @@ for name in ("edges", "link", "settings", "diagnostics", "desk"):
     assert w.sidebar.get_selected_row() == w.pages[name]
     assert stack.get_visible_child_name() == name
 assert not w.enabled.get_active()
+assert w.repeat.get_active() and w.confirm.get_active()
+w.names[1].set_text("Office & desk")
+assert w.rows[1].get_title() == "2 · Office & desk"
+w.show_devices(["Test mouse · Bluetooth · Ready", "Test keyboard · Bolt · Ready"])
+assert len(w.device_rows) == 2
+w.show_devices([])
+w.repeat.set_active(False)
 for theme in [1,2,0]:
     w.theme.set_selected(theme)
     for i in range(20):
@@ -70,6 +77,17 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector:
     assert w.enabled.get_sensitive()
     w.enabled.set_active(True)
     detector.return_value.start.assert_called_once()
+    w.ask(w.rows[1], 2)
+    assert w.prompt and w.enabled.get_active()
+    settle()
+    w.get_visible_dialog().close()
+    settle()
+    settle()
+    assert not w.prompt and w.enabled.get_active(), (w.prompt,w.enabled.get_active())
+    w.run(lambda: "Mouse · Bluetooth · Ready")
+    while w.busy:
+        GLib.MainContext.default().iteration(True)
+    assert w.enabled.get_active() and len(w.device_rows) == 1
     with patch.object(w.backend(), "send", return_value="Sent") as send:
         w.trigger(detector.return_value, 2)
         assert not w.enabled.get_active()
@@ -77,10 +95,28 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector:
         while w.busy:
             GLib.MainContext.default().iteration(True)
         send.assert_called_once_with(2)
+    w.confirm.set_active(False)
+    w.repeat.set_active(True)
+    w.enabled.set_active(True)
+    with patch.object(w.backend(), "send", return_value="Sent") as send:
+        w.backend().all_sent = True
+        w.shortcut(2)
+        while w.busy:
+            GLib.MainContext.default().iteration(True)
+        send.assert_called_once_with(2)
+        assert not w.prompt and w.enabled.get_active()
+    w.queue_refresh()
+    assert not w.enabled.get_active()
+    for _ in range(4):
+        settle()
+    assert w.edges[0].get_selected() == 2
     w.edges[0].set_selected(3)
     assert not w.enabled.get_sensitive()
 w.keys.set_active(True)
 assert w.shortcuts
+import json
+from lunifier.desk import PATH
+assert json.loads(PATH.read_text())["keys"]
 w.keys.set_active(False)
 assert not w.shortcuts
 w.address.set_text("10:23:45:67:89:AB")
@@ -170,5 +206,7 @@ isolated = Desk(app)
 assert isolated.tray.sni_reg_id and isolated.tray.menu_reg_id
 assert isolated.stack.get_child_by_name("link") is None
 assert not isolated.link.get_sensitive()
+assert isolated.names[1].get_text()=="Office & desk"
+assert not isolated.confirm.get_active()
 isolated.close()
 print("GNOME theme, state and provider checks passed")

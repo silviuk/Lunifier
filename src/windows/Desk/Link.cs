@@ -29,15 +29,18 @@ sealed partial class PanelView {
         desktop=new Desktop(window,async channel=>{
             if(channel==0){if(enabled.IsEnabled && !busy)enabled.IsOn=!enabled.IsOn;}
             else await Switch(channel,true);
-        },()=>enabled.IsOn);
-        var hotkeys=new ToggleSwitch { Header="Global shortcuts · Ctrl + Alt + 1, 2, 3" };
+        },()=>enabled.IsOn,RefreshDisplays,ChannelName);
         hotkeys.Toggled+=(_,_)=>{
             if(!desktop.Shortcuts(hotkeys.IsOn)) {
                 hotkeys.IsOn=false;
                 status.Text="Shortcut unavailable. Another app may already use it.";
             }
         };
-        body.Children.Add(hotkeys);
+        hotkeys.Toggled+=(_,_)=>Save();
+        if(hotkeys.IsOn && !desktop.Shortcuts(true)){
+            hotkeys.IsOn=false;
+            status.Text="Shortcut unavailable. Another app may already use it.";
+        }
         var hide=new Button {Content="Hide in system tray",IsEnabled=desktop.Available};
         hide.Click+=(_,_)=>window.AppWindow.Hide();
         body.Children.Add(hide);

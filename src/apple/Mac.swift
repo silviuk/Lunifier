@@ -24,6 +24,7 @@ import ServiceManagement
             }
         }
     }
+    var paused = false
     private var gate = EdgeGate()
     private var timer: Timer?
     private var bars=[NSPanel]()
@@ -31,10 +32,20 @@ import ServiceManagement
         if let data=UserDefaults.standard.data(forKey:"layouts"),
            let value=try? JSONDecoder().decode([String:Layout].self,from:data) {
             layouts=value.filter { $0.value.channels.count==4 }
+            for screen in screens {
+                let key = Self.id(screen)
+                if let old = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")],
+                   let saved = layouts.removeValue(forKey: String(describing: old)), layouts[key] == nil {
+                    layouts[key] = saved
+                }
+            }
         }
     }
     static func id(_ screen: NSScreen) -> String {
-        String(describing: screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] ?? screen.localizedName)
+        guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(number.uint32Value)?.takeRetainedValue()
+        else { return screen.localizedName }
+        return CFUUIDCreateString(nil, uuid) as String
     }
     func stop() {
         timer?.invalidate()
@@ -51,7 +62,7 @@ import ServiceManagement
         armed=true
         let tick=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.armed else { return }
+                guard let self, self.armed, !self.paused else { return }
                 let point=NSEvent.mouseLocation
                 var contact:Contact?
                 if let screen=self.screens.first(where: { $0.frame.contains(point) }),
@@ -103,13 +114,27 @@ struct EdgeSettings: View {
     @AppStorage("cooldown") var cooldown=500.0
     @AppStorage("knock") var twice=false
     @AppStorage("interval") var interval=1000.0
-    @AppStorage("repeat") var repeatSwitch=false
+    @AppStorage("repeat") var repeatSwitch=true
+    let names: [String]
     @Binding var selected: String
 
     private var id:String { selected.isEmpty ? monitor.screens.first.map(EdgeMonitor.id) ?? "" : selected }
     private var layout:Binding<Layout> {
         Binding(get:{ monitor.layouts[id] ?? Layout() },set:{ monitor.layouts[id]=$0 })
     }
+    private func edgeMenu(_ edge: Int) -> some View {
+        let side = ["Left","Right","Top","Bottom"][edge]
+        return VStack(spacing: 3) {
+            Text(side).font(.caption).foregroundStyle(.secondary)
+            Picker(side, selection: layout.channels[edge]) {
+                Text("Off").tag(0)
+                ForEach(1...3, id: \.self) { ch in
+                    Text(ch == home ? "This Mac · inactive" : names[ch-1]).tag(ch).disabled(ch == home)
+                }
+            }.labelsHidden().frame(maxWidth: 130)
+        }
+    }
+
     private var ready:Bool {
         monitor.screens.contains { screen in
             let config=monitor.layouts[EdgeMonitor.id(screen)]
@@ -121,6 +146,7 @@ struct EdgeSettings: View {
             Toggle("Switch at the screen edge",isOn:Binding(get:{monitor.armed},set:{ enabled in
                 guard enabled else { monitor.stop(); return }
                 monitor.start(home:home,span:span,dwell:dwell,cooldown:cooldown,twice:twice,interval:interval) { channel in
+                    guard !model.busy else { return }
                     if !repeatSwitch { monitor.stop() }
                     model.receiver(channel)
                 }
@@ -136,14 +162,16 @@ struct EdgeSettings: View {
                 ForEach(monitor.screens,id:\.self) { screen in Text(screen.localizedName).tag(EdgeMonitor.id(screen)) }
             }
             Toggle("Use this display",isOn:layout.enabled)
-            ForEach(0..<4,id:\.self) { edge in
-                Picker(["Left","Right","Top","Bottom"][edge],selection:layout.channels[edge]) {
-                    Text("Off").tag(0)
-                    ForEach(1...3,id:\.self) { ch in
-                        Text(ch==home ? "This Mac · inactive" : "Channel \(ch)").tag(ch).disabled(ch==home)
-                    }
-                }.disabled(!layout.wrappedValue.enabled)
-            }
+            VStack(spacing: 8) {
+                edgeMenu(2)
+                HStack {
+                    edgeMenu(0)
+                    Image(systemName: "display").font(.largeTitle).foregroundStyle(Color.accentColor)
+                        .frame(maxWidth: .infinity)
+                    edgeMenu(1)
+                }
+                edgeMenu(3)
+            }.padding(.vertical, 6).disabled(!layout.wrappedValue.enabled)
             Button("Preview active edges") { monitor.preview(home:home,span:span) }.disabled(!ready)
         }.disabled(monitor.armed || model.busy)
         Section("Timing") {

@@ -8,6 +8,7 @@ namespace Lunifier.Windows.Core
     public class MonitorInfo
     {
         public string Id { get; set; } = "0";
+        public string Output { get; set; } = "";
         public string Name { get; set; } = string.Empty;
         public int Left { get; set; }
         public int Top { get; set; }
@@ -107,6 +108,7 @@ namespace Lunifier.Windows.Core
 
                     list.Add(new MonitorInfo
                     {
+                        Output = info.szDevice,
                         Id = (idx - 1).ToString(),
                         Name = $"Monitor {idx}{primaryTag} - {w}x{h} at ({r.left}, {r.top})",
                         Left = r.left,

@@ -208,8 +208,9 @@ def _determine_icon_name() -> str:
 
 
 class LunifierTray:
-    def __init__(self, on_show: Callable[[], None], on_quit: Callable[[], None]):
+    def __init__(self, on_show: Callable[[], None], on_quit: Callable[[], None], on_channel=None):
         self.registered = False
+        self.on_channel = on_channel
         self.on_show = on_show
         self.on_quit = on_quit
         self.connection: Optional[Gio.DBusConnection] = None
@@ -341,42 +342,24 @@ class LunifierTray:
         return None
 
     def _handle_menu_method_call(self, conn, sender, path, iface, method, params, invocation):
+        labels = {1:"Show Lunifier"}
+        if self.on_channel:
+            labels.update({i+2:f"Channel {i}" for i in range(1,4)})
+        labels[2] = "Quit Lunifier"
+        def props(i):
+            return {"label": GLib.Variant("s", labels[i]), "type": GLib.Variant("s","standard")}
         if method == "GetLayout":
-            # Return root menu with items: 1: Show Lunifier, 2: Quit
-            parent_id, depth, prop_names = params.unpack()
-
-            # Children of root (id 0)
-            item1 = (
-                1,
-                {"label": GLib.Variant("s", "Show Lunifier"), "type": GLib.Variant("s", "standard")},
-                []
-            )
-            item2 = (
-                2,
-                {"label": GLib.Variant("s", "Quit Lunifier"), "type": GLib.Variant("s", "standard")},
-                []
-            )
-            root = (
-                0,
-                {"children-display": GLib.Variant("s", "submenu")},
-                [GLib.Variant("(ia{sv}av)", item1), GLib.Variant("(ia{sv}av)", item2)]
-            )
+            children = [GLib.Variant("(ia{sv}av)", (i,props(i),[])) for i in labels]
+            root = (0, {"children-display": GLib.Variant("s", "submenu")}, children)
             invocation.return_value(GLib.Variant("(u(ia{sv}av))", (1, root)))
-
         elif method == "GetGroupProperties":
-            ids, props = params.unpack()
-            result = []
-            for i in ids:
-                if i == 1:
-                    result.append((1, {"label": GLib.Variant("s", "Show Lunifier")}))
-                elif i == 2:
-                    result.append((2, {"label": GLib.Variant("s", "Quit Lunifier")}))
+            ids, _ = params.unpack()
+            result = [(i, props(i)) for i in (ids or labels) if i in labels]
             invocation.return_value(GLib.Variant("(a(ia{sv}))", (result,)))
-
         elif method == "GetProperty":
             item_id, prop_name = params.unpack()
             if prop_name == "label":
-                lbl = "Show Lunifier" if item_id == 1 else "Quit Lunifier"
+                lbl = labels.get(item_id,"")
                 invocation.return_value(GLib.Variant("(v)", (GLib.Variant("s", lbl),)))
             else:
                 invocation.return_value(None)
@@ -386,6 +369,8 @@ class LunifierTray:
             if event_id == "clicked":
                 if item_id == 1:
                     GLib.idle_add(self.on_show)
+                elif self.on_channel and 3 <= item_id <= 5:
+                    GLib.idle_add(self.on_channel, item_id-2)
                 elif item_id == 2:
                     GLib.idle_add(self.on_quit)
             invocation.return_value(None)
