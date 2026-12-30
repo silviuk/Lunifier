@@ -67,14 +67,12 @@ sealed partial class PanelView
     public async Task Check() {
         if(!repeat.IsOn || !confirm.IsOn)throw new Exception("New defaults");
         names[1].Text="Office";
-        await Task.Delay(150);
         if(!tiles[1].label.Text.Contains("Office"))throw new Exception("Channel label");
         ShowResults("Test mouse · Bluetooth · Ready\nTest keyboard · Bolt · Ready");
         if(deviceRows.Children.Count!=2)throw new Exception("Device list");
         deviceRows.Children.Clear();
         status.Text="Wake your mouse or keyboard, then check devices.";
         names[1].Text="";
-        await Task.Delay(150);
         await CheckLayout();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
@@ -207,7 +205,7 @@ sealed partial class PanelView
             }
         } catch {status.Text="Couldn’t load the preview settings.";}
         Rename();
-        foreach(var name in names)name.TextChanged+=(_,_)=>{Rename(); Save();};
+        foreach(var name in names)name.RegisterPropertyChangedCallback(TextBox.TextProperty,(_,_)=>{Rename(); Save();});
         confirm.Toggled+=(_,_)=>Save();
         foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
         theme.SelectionChanged+=(_,_)=>Save();
@@ -264,7 +262,7 @@ sealed partial class PanelView
         var current=new EdgeDetector(config);
         if(parked is {} pos) current.NotifySwitchedOut(pos.Edge,pos.X,pos.Y);
         current.OnTriggerCallback=(edge,x,y,ratio,mid,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
-            if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is >=1 and <=3 && requested is int target) {
+            if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is int target && target is >=1 and <=3) {
                 if(repeat.IsOn) parked=(edge,x,y);
                 await Switch(target,false,edge,ratio);
             }
