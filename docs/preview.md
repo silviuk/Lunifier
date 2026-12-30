@@ -9,11 +9,17 @@ Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to c
 3. In **Screen edges**, assign the right edge to channel 2 and turn on edge switching. Leave Bluetooth sync off.
 4. On the desktop, choose channel 2 for **This computer** and map its left edge to channel 1. Run Lunifier there if you want to switch back using an edge. You can always use the physical channel button instead.
 
-The first switch is one-shot by default. Turn on **Rearm after the pointer returns** for everyday use. Move the pointer away from the edge when you return. The movement guard and cooldown help avoid bouncing straight back. For extra protection, require two touches and move off the edge between them.
+New setups rearm after the pointer returns. Turn off **Rearm after the pointer returns** for a single switch. Upgrades keep your previous setting. Move the pointer away from the edge when you return. The movement guard and cooldown help avoid bouncing straight back. For extra protection, require two touches and move off the edge between them.
 
-**Preview active edges** shows which part of each display responds. You can change the active area, delay and cooldown. Check your layout again after rearranging screens. Manual channel buttons and keyboard shortcuts ask before switching.
+**Preview active edges** shows which part of each display responds. You can change the active area, delay and cooldown. Check your layout again after rearranging screens. Manual switches ask for confirmation by default. Turn off **Confirm manual switches** in Settings if you want to switch immediately. Cancelling leaves edge switching as it was.
 
-## Get the preview
+Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
+
+## Combined Preview 11
+
+[Builds and checks for all three desktops](https://github.com/silviuk/Lunifier/actions/runs/52837310359). Each download appears after its job builds. Choose **Windows-Setup** or **WinUI-x64**, **GNOME**, or **apple-preview**. On Ubuntu, use `sudo apt install ./Lunifier-3-preview11-standard.deb` from the download folder so dependencies install too. The nosync package omits the optional sync page.
+
+## Earlier previews
 
 GitHub Actions downloads require a GitHub sign-in. Close older versions before running the preview. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) is still the stable release.
 
@@ -29,7 +35,7 @@ Use the **Channels** menu or press Control–Option–1, 2 or 3 while Lunifier i
 
 ## Optional extras
 
-To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Startup** on Linux. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
+To import your 2.x layout and timing, open **Settings → Startup** on Windows or **Settings → Startup** on Linux. Review the local channel and edge assignments before enabling them. The preview stores its settings separately.
 
 **Bluetooth sync** is optional on Windows and Linux X11. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
