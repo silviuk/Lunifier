@@ -85,6 +85,12 @@ jobs:
           $dest = "$env:RUNNER_TEMP\desk3"
           $setup = Start-Process dist/Lunifier-Setup-3.0.0-rc.1.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
           if ($setup.ExitCode) { throw "Setup failed $($setup.ExitCode)" }
+          # A private SDK with a valid host but no .NET 10 runtime must not shadow setup's runtime.
+          $privateRoot = "$env:RUNNER_TEMP\private-dotnet"
+          New-Item -ItemType Directory -Path $privateRoot | Out-Null
+          Copy-Item "$(Split-Path (Get-Command dotnet.exe).Source)\host" $privateRoot -Recurse
+          $env:DOTNET_ROOT = $env:DOTNET_ROOT_X64 = $privateRoot
+          $env:DOTNET_DISABLE_GUI_ERRORS = '1'
           $check = Start-Process "$dest/Lunifier3.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode) { throw "Installed preview failed" }
       - uses: actions/upload-artifact@v4

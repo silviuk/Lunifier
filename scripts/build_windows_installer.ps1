@@ -36,7 +36,8 @@ if ($NoBtSync) {
 }
 $setupDir = Join-Path $distDir "$targetDirName-thin"
 if ($Preview3) { $setupDir = Join-Path $distDir "rc1-thin" }
-& $dotnetExe @buildArgs --self-contained false -o $setupDir
+# Match DesktopInstalled in installer.iss even when DOTNET_ROOT points to an older SDK.
+& $dotnetExe @buildArgs --self-contained false -p:AppHostDotNetSearch=Global -o $setupDir
 if ($LASTEXITCODE -ne 0) {
     Write-Host "[ERROR] dotnet publish failed with exit code $LASTEXITCODE" -ForegroundColor Red
     exit 1
