@@ -18,8 +18,8 @@ sealed partial class PanelView {
     readonly Grid shell = new();
     readonly Grid titleBar = new(){Height=42,Padding=new Thickness(16,0,0,0)};
     readonly StackPanel rail = new(){Spacing=5,Padding=new Thickness(8,16,8,0)};
-    readonly StackPanel page = new(){Spacing=14,Padding=new Thickness(24,18,24,28), MaxWidth=860};
-    readonly ScrollViewer scroll = new(){HorizontalScrollMode=ScrollMode.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
+    readonly StackPanel page = new(){Spacing=14};
+    readonly ScrollViewer scroll = new(){HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalScrollMode=ScrollMode.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     readonly List<(Button button,StackPanel content,TextBlock text,Border mark,FontIcon icon)> tabs=new();
     readonly List<Action> paint=new();
     readonly Grid channelGrid=new(){ColumnSpacing=10,RowSpacing=8};
@@ -55,7 +55,11 @@ sealed partial class PanelView {
         shell.ColumnDefinitions.Add(new(){Width=new GridLength(176)});
         shell.ColumnDefinitions.Add(new());
         shell.Children.Add(new ScrollViewer{Content=rail,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-        scroll.Content=page;
+        // Cap the reading width without centering the page as the window grows.
+        var viewport=new Grid();
+        viewport.ColumnDefinitions.Add(new(){MaxWidth=860});
+        viewport.Children.Add(page);
+        scroll.Content=viewport;
         var panel=new Border{Child=scroll,CornerRadius=new CornerRadius(12,0,0,0),BorderThickness=new Thickness(1,1,0,0)};
         Grid.SetColumn(panel,1);
         shell.Children.Add(panel);
@@ -69,8 +73,7 @@ sealed partial class PanelView {
         });
         Root.ActualThemeChanged+=(_,_)=>Paint();
         Root.SizeChanged+=(_,_)=>Resize();
-        scroll.SizeChanged+=(_,_)=>Resize();
-        channelGrid.SizeChanged+=(_,_)=>Resize();
+        channelGrid.SizeChanged+=(_,e)=>Arrange(channelGrid,e.NewSize.Width<365?1:3);
     }
     public void Chrome(Window window) {
         window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory,"icon.ico"));
@@ -91,14 +94,13 @@ sealed partial class PanelView {
         PaintChannels();
     }
     void Resize() {
-        bool compact=Root.ActualWidth<660;
-        shell.ColumnDefinitions[0].Width=new GridLength(compact?60:172);
-        foreach(var tab in tabs)tab.text.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
-        double pad=Root.ActualWidth<540?12:22;
+        // Let the rail grow gradually so expanding labels never displaces the page.
+        double width=Root.ActualWidth;
+        double railWidth=Math.Clamp(width-500,60,172);
+        shell.ColumnDefinitions[0].Width=new GridLength(railWidth);
+        foreach(var tab in tabs)tab.text.Visibility=railWidth<126?Visibility.Collapsed:Visibility.Visible;
+        double pad=Math.Clamp((width-360)/14+12,12,22);
         page.Padding=new Thickness(pad,18,pad,26);
-        int columns=channelGrid.ActualWidth<365?1:3;
-        Arrange(channelGrid,columns);
-
     }
     static void Arrange(Grid grid,int columns) {
         int count=grid.Children.Count;
@@ -116,10 +118,16 @@ sealed partial class PanelView {
         int index=tabs.Count;
         var button=new Button{HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
             MinHeight=42,MinWidth=0,Padding=new Thickness(0),CornerRadius=new CornerRadius(7),BorderThickness=new Thickness(0)};
-        var line=new StackPanel{Orientation=Orientation.Horizontal,Spacing=11,VerticalAlignment=VerticalAlignment.Center};
+        var line=new Grid{ColumnSpacing=11,VerticalAlignment=VerticalAlignment.Center};
+        line.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        line.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        line.ColumnDefinitions.Add(new());
         var mark=new Border{Width=3,Height=21,CornerRadius=new CornerRadius(2)};
         var icon=Icon(glyph);
         var label=Label(name);
+        Grid.SetColumn(icon,1);
+        Grid.SetColumn(label,2);
+        label.VerticalAlignment=VerticalAlignment.Center;
         line.Children.Add(mark);line.Children.Add(icon);line.Children.Add(label);
         button.Content=line;
         ToolTipService.SetToolTip(button,name);
@@ -212,19 +220,29 @@ sealed partial class PanelView {
             layout.ColumnDefinitions.Add(new(){Width=i==1 ? new GridLength(34) : new GridLength(1,GridUnitType.Star)});
             layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
         }
-        foreach(var (side,col,row) in new[]{("top",0,0),("left",0,1),("right",2,1),("bottom",0,2)}){
-            var box=edges[side];
-            Grid.SetColumn(box,col);
-            Grid.SetRow(box,row);
-            if(row!=1){
-                Grid.SetColumnSpan(box,3);
-                box.MaxWidth=210;
-            }
-        }
         var screen=Icon("\uE7F4",28);
         Grid.SetRow(screen,1);
         Grid.SetColumn(screen,1);
         layout.Children.Add(screen);
+        bool? stacked=null;
+        void ArrangeEdges(bool narrow){
+            if(stacked==narrow)return;
+            stacked=narrow;
+            if(narrow)layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
+            else if(layout.RowDefinitions.Count>3)layout.RowDefinitions.RemoveAt(3);
+            screen.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
+            int row=0;
+            foreach(var side in new[]{"top","left","right","bottom"}){
+                var box=edges[side];
+                bool middle=side=="left" || side=="right";
+                Grid.SetRow(box,narrow?row++:middle?1:side=="top"?0:2);
+                Grid.SetColumn(box,!narrow && side=="right"?2:0);
+                Grid.SetColumnSpan(box,!narrow && middle?1:3);
+                box.MaxWidth=narrow || middle?double.PositiveInfinity:210;
+            }
+        }
+        ArrangeEdges(false);
+        layout.SizeChanged+=(_,e)=>ArrangeEdges(e.NewSize.Width<330);
         paint.Add(()=>screen.Foreground=Accent);
     }
     void AddChannel(int i) {
@@ -268,7 +286,9 @@ sealed partial class PanelView {
     async Task CheckLayout() {
         var old=Root.HorizontalAlignment;
         Root.HorizontalAlignment=HorizontalAlignment.Left;
-        foreach(var width in new[]{734,500,360,900}) {
+        double? previousX=null;
+        int previousWidth=0;
+        foreach(var width in new[]{360,500,625,626,659,660,734,1200,900,360}) {
             Root.Width=width;
             foreach(var mode in new[]{2,1}) {
                 theme.SelectedIndex=mode;
@@ -277,6 +297,17 @@ sealed partial class PanelView {
                     if(i==0)tabs[i].button.Focus(FocusState.Programmatic);
                     await Task.Delay(65);
                     Root.UpdateLayout();
+                    double x=page.TransformToVisual(Root).TransformPoint(new()).X;
+                    if(i==0 && mode==2){
+                        if(previousX is double last && Math.Abs(x-last)>(Math.Min(width,previousWidth)>=672?0:Math.Abs(width-previousWidth))+0.5)
+                            throw new Exception($"Page jumped at {width}: {last} to {x}");
+                        previousX=x;
+                        previousWidth=width;
+                    }
+                    if(x+page.ActualWidth>width+1 || x<0)
+                        throw new Exception($"Page clipped at {width}: {x}+{page.ActualWidth}");
+                    if(i==1 && edges.Values.Any(box=>box.ActualWidth<118 || box.TransformToVisual(Root).TransformPoint(new()).X+box.ActualWidth>width))
+                        throw new Exception($"Edge selector overflow at {width}");
                     if(Root.ActualTheme!=(ElementTheme)mode || scroll.ScrollableWidth>1 || tabs[i].content.ActualWidth<100 ||
                         tabs[i].content.ActualWidth>scroll.ActualWidth+1)
                         throw new Exception($"Width {width} {tabs[i].text.Text} {scroll.ScrollableWidth} {tabs[i].content.ActualWidth}/{scroll.ActualWidth}");
@@ -284,7 +315,7 @@ sealed partial class PanelView {
                         throw new Exception("Dropdown overflow");
                     if(i==0 && (channels[2].ActualWidth<80 || channels[2].TransformToVisual(Root).TransformPoint(new()).X+channels[2].ActualWidth>width))
                         throw new Exception("Channel overflow");
-                    if(Environment.GetCommandLineArgs().Contains("--capture") && (width==734 || width==360 && mode==2 && i==0)){
+                    if(Environment.GetCommandLineArgs().Contains("--capture") && (width==734 || width==360 && mode==2 || width==1200 && mode==1 && i==0)){
                         var bmp=new RenderTargetBitmap();
                         await bmp.RenderAsync(Root);
                         var pixels=await bmp.GetPixelsAsync();

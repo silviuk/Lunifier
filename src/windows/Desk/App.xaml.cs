@@ -26,6 +26,8 @@ public partial class App : Application
         window = new Window { Title = "Lunifier 3.0 RC1" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
+        if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
+            presenter.PreferredMinimumWidth=(int)Math.Ceiling(380*scale);
         int width=Math.Min((int)(940*scale),area.Width);
         int height=Math.Min((int)(780*scale),area.Height);
         window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
@@ -130,7 +132,9 @@ sealed partial class PanelView
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
     record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false);
 
-    static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=title,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+    static readonly DataTemplate choiceText=(DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+        """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>""");
+    static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=Label(title),ItemTemplate=choiceText,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     public PanelView()
     {

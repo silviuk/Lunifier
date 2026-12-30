@@ -64,12 +64,13 @@ sealed partial class PanelView {
         body.Children.Add(connection);
         body.Children.Add(copy);
         body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Text sharing turns off when you disconnect."));
-        var local=new Button {Content="Show this computer’s Bluetooth address"};
+        var localLabel=Label("Show this computer’s Bluetooth address");
+        var local=new Button {Content=localLabel};
         local.Click+=async (_,_)=>{
             try {
                 var radio=await Windows.Devices.Bluetooth.BluetoothAdapter.GetDefaultAsync();
-                local.Content=radio==null ? "No Bluetooth adapter found" : BluetoothEndPoint.FormatMac(radio.BluetoothAddress);
-            } catch {local.Content="Check Bluetooth settings for this address.";}
+                localLabel.Text=radio==null ? "No Bluetooth adapter found" : BluetoothEndPoint.FormatMac(radio.BluetoothAddress);
+            } catch {localLabel.Text="Check Bluetooth settings for this address.";}
         };
         body.Children.Add(local);
         address.TextChanged+=(_,_)=>Update();
