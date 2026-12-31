@@ -350,7 +350,7 @@ struct DeskView: View {
         model.status = keysEnabled ? "Shortcuts enabled." : enable ? "Shortcut unavailable." : "Shortcuts off."
     }
 
-    private var preferences: some View {
+    @ViewBuilder private var preferences: some View {
         Section("Startup") {
             LoginSetting(model:control)
             Toggle("Start in the menu bar", isOn:$minimized)
@@ -375,7 +375,7 @@ struct DeskView: View {
         Text(control.status).foregroundStyle(.secondary)
     }
 
-    private var diagnostics: some View {
+    @ViewBuilder private var diagnostics: some View {
         Section("Activity Log") {
             Toggle("Record this session", isOn: $control.logging)
             HStack {
