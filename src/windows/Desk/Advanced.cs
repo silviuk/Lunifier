@@ -81,7 +81,7 @@ sealed partial class PanelView {
     bool loading=true;
     int selected;
     const string startupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string startupName="Lunifier3Preview";
+    const string startupName="Lunifier";
     static Slider Range(string label,int min,int max,int step,int value) =>
         new(){Header=label,Minimum=min,Maximum=max,StepFrequency=step,Value=value};
     static Button ActionButton(string title,Action click) {
@@ -204,7 +204,7 @@ sealed partial class PanelView {
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 RC4 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 RC5 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

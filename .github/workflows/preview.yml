@@ -4,7 +4,7 @@ on:
     branches: ['3.0']
     paths-ignore: ['docs/**', 'README.md']
 concurrency:
-  group: lunifier-preview-${{ github.ref }}
+  group: lunifier-preview-${{ github.ref }}-${{ contains(github.event.head_commit.message, '[apple only]') }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -82,9 +82,9 @@ jobs:
       - run: dotnet publish src/windows/Desk -c Release -r win-x64 --self-contained true -o preview
       - shell: pwsh
         run: |
-          $check = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -ArgumentList --smoke -PassThru
+          $check = Start-Process preview/Lunifier.exe -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode -ne 0) {Get-Content preview/smoke-error.txt -ErrorAction SilentlyContinue; throw "Theme or device checks failed $($check.ExitCode)"}
-          $p = Start-Process preview/Lunifier3.exe -WindowStyle Hidden -PassThru
+          $p = Start-Process preview/Lunifier.exe -WindowStyle Hidden -PassThru
           try {
             for ($n=0;$n -lt 50;$n++) {
               Start-Sleep -Milliseconds 400
@@ -103,29 +103,28 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.4
-          $dest = "$env:RUNNER_TEMP\desk3"
-          $setup = Start-Process dist/Lunifier-Setup-3.0.0-rc.4.exe -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$dest`"" -Wait -PassThru
-          if ($setup.ExitCode) { throw "Setup failed $($setup.ExitCode)" }
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.5
+          ./tests/upgrade-windows.ps1
+          $dest = "$env:RUNNER_TEMP\stable"
           # A private SDK with a valid host but no .NET 10 runtime must not shadow setup's runtime.
           $privateRoot = "$env:RUNNER_TEMP\private-dotnet"
           New-Item -ItemType Directory -Path $privateRoot | Out-Null
           Copy-Item "$(Split-Path (Get-Command dotnet.exe).Source)\host" $privateRoot -Recurse
           $env:DOTNET_ROOT = $env:DOTNET_ROOT_X64 = $privateRoot
           $env:DOTNET_DISABLE_GUI_ERRORS = '1'
-          $check = Start-Process "$dest/Lunifier3.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
+          $check = Start-Process "$dest/Lunifier.exe" -WindowStyle Hidden -ArgumentList --smoke -PassThru
           if (!$check.WaitForExit(30000) -or $check.ExitCode) { throw "Installed preview failed" }
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-rc.4.exe
+          path: dist/Lunifier-Setup-3.0.0-rc.5.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.18.0 -SourceAppDir "$PWD/preview" -OutputName RC4.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.19.0 -SourceAppDir "$PWD/preview" -OutputName RC5.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/RC4.msix
+          path: dist/RC5.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

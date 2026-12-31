@@ -12,7 +12,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = (Get-Item $scriptDir).Parent.FullName
 $distDir = Join-Path $rootDir "dist"
 if ($Preview3 -and $NoBtSync) { throw "Select No Sync during preview setup" }
-$targetDirName = if ($Preview3) { "preview3" } elseif ($NoBtSync) { "windows-nobtsync" } else { "windows" }
+$targetDirName = if ($Preview3) { "rc5-portable" } elseif ($NoBtSync) { "windows-nobtsync" } else { "windows" }
 $distWindowsDir = Join-Path $distDir $targetDirName
 $editionName = if ($NoBtSync) { "No-BtSync Edition" } else { "Standard Edition" }
 $fileSuffix = if ($NoBtSync) { "-nobtsync" } else { "" }
@@ -35,7 +35,7 @@ if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
 $setupDir = Join-Path $distDir "$targetDirName-thin"
-if ($Preview3) { $setupDir = Join-Path $distDir "rc4-thin" }
+if ($Preview3) { $setupDir = Join-Path $distDir "rc5-thin" }
 # Match DesktopInstalled in installer.iss even when DOTNET_ROOT points to an older SDK.
 & $dotnetExe @buildArgs --self-contained false -p:AppHostDotNetSearch=Global -o $setupDir
 if ($LASTEXITCODE -ne 0) {
@@ -87,7 +87,7 @@ if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notm
 }
 $hash = (Get-FileHash $runtime -Algorithm SHA256).Hash
 $defines = @("/DMyAppVersion=$version", "/DSourceDir=$setupDir", "/DRuntimeUrl=$url", "/DRuntimeHash=$hash")
-if ($Preview3) { $defines += @("/DPreview3", "/DMyAppName=Lunifier 3.0 RC4") }
+if ($Preview3) { $defines += @("/DPreview3") }
 & $isccExe /Q @defines "/DOutputBaseFilename=$outBase" $issPath
 if ($LASTEXITCODE) { throw 'Setup compilation failed' }
 if ($TestRuntimeDownload) {
@@ -103,6 +103,7 @@ if ($LASTEXITCODE) { throw 'Portable publish failed' }
 # 3. Create Portable ZIP
 Write-Host "[3/3] Creating Portable Windows ZIP..." -ForegroundColor Yellow
 $zipOutput = Join-Path $distDir "Lunifier-Windows-$version$fileSuffix.zip"
+if ($Preview3) { $zipOutput = Join-Path $distDir "Lunifier-$version-win-x64.zip" }
 if (Test-Path $zipOutput) { Remove-Item $zipOutput -Force }
 Get-ChildItem -Path $distWindowsDir -Filter "*.pdb" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
 Compress-Archive -Path "$distWindowsDir\*" -DestinationPath $zipOutput -Force
@@ -112,7 +113,7 @@ $installerHash = (Get-FileHash $installerExe -Algorithm SHA256).Hash
 $zipHash = (Get-FileHash $zipOutput -Algorithm SHA256).Hash
 
 Write-Host " [OK] Lunifier-Setup-$version$fileSuffix.exe SHA256: $installerHash" -ForegroundColor Green
-Write-Host " [OK] Lunifier-Windows-$version$fileSuffix.zip SHA256: $zipHash" -ForegroundColor Green
+Write-Host " [OK] $zipOutput SHA256: $zipHash" -ForegroundColor Green
 
 Write-Host "===================================================" -ForegroundColor Cyan
 Write-Host "  Windows Packaging Complete ($editionName)!" -ForegroundColor Green

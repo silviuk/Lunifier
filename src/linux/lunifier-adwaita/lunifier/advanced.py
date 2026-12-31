@@ -59,6 +59,22 @@ def clean_maps(raw):
     return result
 
 
+def login_path():
+    folder = Path(GLib.get_user_config_dir()) / "autostart"
+    current = folder / "lunifier.desktop"
+    preview = folder / "lunifier3-preview.desktop"
+    if preview.is_file() and not preview.is_symlink():
+        try:
+            if " -m lunifier.desk" in preview.read_text():
+                if current.is_file():
+                    preview.unlink()
+                elif not current.is_symlink():
+                    preview.rename(current)
+        except (OSError, UnicodeError):
+            return preview
+    return current
+
+
 def launch_entry():
     def quote(arg):
         if any(c in arg for c in "\n\r"):
@@ -392,7 +408,7 @@ class Advanced:
     def diagnostics(self, page, diagnostics, combo, cfg):
         group = Adw.PreferencesGroup(title="Startup")
         page.add(group)
-        path = Path(GLib.get_user_config_dir()) / "autostart/lunifier3-preview.desktop"
+        path = login_path()
         self.login = Adw.SwitchRow(title="Launch at sign-in", active=path.is_file())
         group.add(self.host)
         group.add(self.login)
@@ -425,7 +441,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 RC4",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 RC5",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

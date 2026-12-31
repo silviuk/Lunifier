@@ -222,8 +222,18 @@ w.preview_edges()
 w.use_display.set_active(False)
 assert not w.diagram.sides and not w.preview.get_sensitive()
 assert not w.enabled.get_sensitive()
+from lunifier.advanced import login_path, launch_entry
+legacy = Path(config.name)/"autostart/lunifier3-preview.desktop"
+legacy.parent.mkdir(parents=True,exist_ok=True)
+legacy.write_text(launch_entry())
+current = login_path()
+assert current.is_file() and not legacy.exists()
+current.write_text("Exec=lunifier --minimized")
+legacy.write_text(launch_entry())
+assert login_path().read_text()=="Exec=lunifier --minimized" and not legacy.exists()
+current.unlink()
 w.login.set_active(True)
-startup = Path(config.name)/"autostart/lunifier3-preview.desktop"
+startup = Path(config.name)/"autostart/lunifier.desktop"
 assert "lunifier.desk" in startup.read_text()
 w.login.set_active(False)
 assert not startup.exists()

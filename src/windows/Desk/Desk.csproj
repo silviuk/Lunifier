@@ -10,8 +10,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.0.0-rc.4</Version>
-    <AssemblyName>Lunifier3</AssemblyName>
+    <Version>3.0.0-rc.5</Version>
+    <AssemblyName>Lunifier</AssemblyName>
     <ApplicationIcon>../Lunifier.Windows/Resources/icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

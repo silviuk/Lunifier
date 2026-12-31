@@ -7,11 +7,7 @@
 #endif
 #define MyAppPublisher "silviuk"
 #define MyAppURL "https://github.com/silviuk/Lunifier"
-#ifdef Preview3
-#define MyAppExeName "Lunifier3.exe"
-#else
 #define MyAppExeName "Lunifier.exe"
-#endif
 #ifndef OutputBaseFilename
 #define OutputBaseFilename "Lunifier-Setup-" + MyAppVersion
 #endif
@@ -20,11 +16,7 @@
 #endif
 
 [Setup]
-#ifdef Preview3
-AppId=Lunifier3Preview
-#else
 AppId={{6B5A137D-D980-4D5E-A430-8C846FA6A512}
-#endif
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -70,7 +62,7 @@ Source: "no-btsync"; DestDir: "{app}"; Tasks: nosync; Flags: ignoreversion
 [InstallDelete]
 Type: files; Name: "{app}\no-btsync"
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Lunifier3Preview"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Lunifier"; Flags: uninsdeletevalue
 #else
 Source: "{#SourceDir}\Lunifier.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -89,6 +81,31 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
+
+#ifdef Preview3
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Link, Command, Previous: String;
+  FromPreview, FromStable, FromShortcut: Boolean;
+begin
+  if Step <> ssPostInstall then Exit;
+  Link := ExpandConstant('{userstartup}\Lunifier.lnk');
+  FromShortcut := FileExists(Link);
+  FromPreview := RegValueExists(HKCU, RunKey, 'Lunifier3Preview');
+  FromStable := RegQueryStringValue(HKCU, RunKey, 'Lunifier', Previous);
+  if not (FromShortcut or FromPreview or FromStable) then Exit;
+  Command := ExpandConstant('"{app}\Lunifier.exe"');
+  if FromShortcut or (Pos('--minimized', Previous) > 0) then
+    Command := Command + ' --minimized';
+  if RegWriteStringValue(HKCU, RunKey, 'Lunifier', Command) then
+  begin
+    if FromPreview then RegDeleteValue(HKCU, RunKey, 'Lunifier3Preview');
+    if FromShortcut then DeleteFile(Link);
+  end;
+end;
+#endif
 
 function HasFramework(const Root, Framework, LibraryName: String): Boolean;
 var

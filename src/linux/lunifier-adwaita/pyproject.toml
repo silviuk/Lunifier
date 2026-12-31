@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lunifier"
-version = "2.2.5"
+version = "3.0.0rc5"
 description = "Seamless Logitech Easy-Switch Flow for Linux (GTK4 + Libadwaita)"
 readme = "README.md"
 authors = [{ name = "Silviu Vlasceanu" }]
@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.scripts]
-lunifier = "run_lunifier:main"
+lunifier = "lunifier.desk:main"
 
 [tool.setuptools.packages.find]
 where = ["."]
