@@ -79,7 +79,8 @@ export default class Lunifier extends Extension {
                         return GLib.SOURCE_CONTINUE;
                     }
                     const [x,y] = global.get_pointer();
-                    const hit = this._gate.sample(this._config, x,y,GLib.get_monotonic_time()/1000);
+                    const hit = this._gate.sample(this._config, x,y,GLib.get_monotonic_time()/1000,
+                        () => this._event('', 'prepare', 0));
                     if (hit) this._event(...hit);
                     return GLib.SOURCE_CONTINUE;
                 });

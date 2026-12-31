@@ -27,7 +27,7 @@ sealed partial class PanelView {
         paint.Add(()=>{
             frame.BorderBrush=Brush(Dark?0x77777fu:0x93939au);
             frame.Background=Brush(Dark?0x202023u:0xf5f5f7u);
-            foreach(var strip in segments.Values)strip.Background=Brush(Dark?0xffa45eu:0xc34d00u);
+            foreach(var strip in segments.Values)strip.Background=Accent;
             zoneHint.Foreground=Muted;
         });
         body.Children.Add(zone);
@@ -68,6 +68,47 @@ sealed partial class PanelView {
     [DllImport("user32")] static extern bool DestroyWindow(nint hwnd);
     [DllImport("user32")] static extern bool SetLayeredWindowAttributes(nint hwnd,uint key,byte alpha,uint flags);
     [DllImport("user32")] static extern bool SetWindowPos(nint hwnd,nint after,int x,int y,int w,int h,uint flags);
+    delegate nint StripProc(nint hwnd,uint msg,nuint wp,nint lp,nuint id,nuint color);
+    static readonly StripProc paintStrip=PaintStrip;
+    [DllImport("comctl32")] static extern bool SetWindowSubclass(nint hwnd,StripProc proc,nuint id,nuint color);
+    [DllImport("comctl32")] static extern nint DefSubclassProc(nint hwnd,uint msg,nuint wp,nint lp);
+    [DllImport("user32")] static extern bool InvalidateRect(nint hwnd,nint rect,bool erase);
+    [DllImport("user32")] static extern bool UpdateWindow(nint hwnd);
+    [DllImport("user32")] static extern bool GetClientRect(nint hwnd,out StripRect rect);
+    [DllImport("user32")] static extern nint BeginPaint(nint hwnd,out PaintData data);
+    [DllImport("user32")] static extern bool EndPaint(nint hwnd,ref PaintData data);
+    [DllImport("user32")] static extern int FillRect(nint dc,ref StripRect rect,nint brush);
+    [DllImport("gdi32")] static extern nint GetStockObject(int index);
+    [DllImport("gdi32")] static extern uint SetDCBrushColor(nint dc,uint color);
+    [DllImport("user32")] static extern nint GetDC(nint hwnd);
+    [DllImport("user32")] static extern int ReleaseDC(nint hwnd,nint dc);
+    [DllImport("gdi32")] static extern uint GetPixel(nint dc,int x,int y);
+    void CheckStripColor() {
+        var bar=bars[1];
+        var dc=GetDC(bar);
+        try {
+            uint actual=GetPixel(dc,2,2);
+            if(actual!=StripColor)throw new Exception($"Strip color {actual:x} expected {StripColor:x}");
+        } finally {ReleaseDC(bar,dc);}
+    }
+    [StructLayout(LayoutKind.Sequential)] struct StripRect {public int left,top,right,bottom;}
+    [StructLayout(LayoutKind.Sequential,Size=72)] struct PaintData { public nint dc; }
+    static nint PaintStrip(nint hwnd,uint msg,nuint wp,nint lp,nuint id,nuint color) {
+        if(msg==0x14)return 1; // WM_ERASEBKGND
+        if(msg!=0x0f && msg!=0x318)return DefSubclassProc(hwnd,msg,wp,lp);
+        PaintData data=default;
+        var dc=msg==0x0f?BeginPaint(hwnd,out data):(nint)wp;
+        if(dc!=0 && GetClientRect(hwnd,out var rect)) {
+            var old=SetDCBrushColor(dc,(uint)color);
+            FillRect(dc,ref rect,GetStockObject(18)); // DC_BRUSH
+            SetDCBrushColor(dc,old);
+        }
+        if(msg==0x0f)EndPaint(hwnd,ref data);
+        return 0;
+    }
+    uint StripColor {
+        get { var c=Accent.Color; return (uint)(c.R | c.G<<8 | c.B<<16); }
+    }
     readonly List<nint> bars=new();
     readonly DispatcherTimer fade=new(){Interval=TimeSpan.FromSeconds(2)};
     void ClearPreview(){
@@ -83,8 +124,8 @@ sealed partial class PanelView {
         int y=side=="top"?m.Top:side=="bottom"?m.Bottom-h:m.Top+(m.Height-h)/2;
         return (x,y,w,h);
     }
-    void ShowPreview(bool explicitRequest){
-        fade.Stop();
+    void ShowPreview(bool explicitRequest,bool refresh=false){
+        if(!refresh)fade.Stop();
         int count=0;
         bool sample=SampleArea;
         var cfg=Snapshot();
@@ -95,22 +136,28 @@ sealed partial class PanelView {
             if(!sample && !map.Enabled)continue;
             foreach(var side in segments.Keys){
                 if(!sample && (map.Edges.GetValueOrDefault(side) is not int channel || channel==cfg.MyChannel))continue;
-                // A dark backing keeps the bright strip visible on light desktops.
+                // Contrast backing and accent share the same click-through window pair.
                 foreach(int thickness in new[]{10,6}){
                     var (x,y,w,h)=Bounds(m,side,cfg.BorderActiveZonePct,thickness);
                     if(count==bars.Count){
-                        // STATIC black/white rectangles, click-through and never focused.
-                        var bar=CreateWindowExW(0x080800a8,"STATIC","",thickness==10?0x80000004u:0x80000006u,x,y,w,h,0,0,0,0);
+                        var bar=CreateWindowExW(0x080800a8,"STATIC","",0x80000000u,x,y,w,h,0,0,0,0);
                         if(bar==0){ClearPreview();status.Text="Couldn’t show the edge preview.";return;}
                         bars.Add(bar);
-                        SetLayeredWindowAttributes(bar,0,235,2);
+                        SetLayeredWindowAttributes(bar,0,thickness==10?(byte)190:(byte)255,2);
                     }
-                    SetWindowPos(bars[count++],-1,x,y,w,h,0x0050);
+                    var hwnd=bars[count++];
+                    uint color=thickness==10?(Dark?0x101010u:0xffffffu):StripColor;
+                    if(!SetWindowSubclass(hwnd,paintStrip,1,color)){
+                        ClearPreview();status.Text="Couldn’t paint the edge preview.";return;
+                    }
+                    SetWindowPos(hwnd,-1,x,y,w,h,0x0050);
+                    InvalidateRect(hwnd,0,false);
+                    UpdateWindow(hwnd);
                 }
             }
         }
         while(bars.Count>count){DestroyWindow(bars[^1]);bars.RemoveAt(bars.Count-1);}
-        if(count>0)fade.Start();
+        if(count>0){if(!refresh)fade.Start();}
         else if(explicitRequest)status.Text="Choose an edge and another channel first.";
     }
 }

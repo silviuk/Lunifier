@@ -23,7 +23,7 @@ $settings = "$env:LOCALAPPDATA\Lunifier3\desk.json"
 New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
 Set-Content $settings '{"Home":0,"Theme":1,"Delay":350,"Edges":{},"Provider":0}'
 $hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.6.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.7.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'In-place upgrade failed' }
 $login = Get-ItemProperty $run
 if ($login.Lunifier3Preview -or (Test-Path $shortcut) -or $login.Lunifier -ne "`"$dest\Lunifier.exe`" --minimized") { throw 'Login migration failed' }
@@ -51,6 +51,14 @@ function Invoke-InstalledDesk {
 }
 $existing = Invoke-InstalledDesk
 if ($existing.Theme -ne 1 -or $existing.Home -ne 0) { throw 'Existing settings lost' }
+# Repeat with the previous release candidate in the same install location.
+Install-Previous '3.0.0-rc.6' $dest '543c7bff0c3975e5011ddbc6373dfa099dbec773da2d57c7b91e8aa13e43a4f6'
+$hash = (Get-FileHash $settings).Hash
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.7.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+if ($p.ExitCode -or (Get-FileHash $settings).Hash -ne $hash -or
+    (Get-ItemProperty $run).Lunifier -ne $login.Lunifier -or
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.7*') { throw 'RC6 upgrade failed' }
+Write-Host 'RC6 upgrade, profile and startup checks passed'
 Move-Item -LiteralPath $settings -Destination "$settings.before"
 $first = Invoke-InstalledDesk
 if ($first.Home -ne 1 -or $first.Theme -ne 2 -or $first.Provider -ne 7 -or $first.Remote -ne 2 -or

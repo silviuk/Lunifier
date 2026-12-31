@@ -9,29 +9,61 @@ interface IProvider
     Task<string> Send(int channel);
 }
 
-sealed class Logitech(HidppEngine engine, TransportType? filter,bool receivers=false) : IProvider
+// One read-only scan can overlap the dwell. Never cache an open handle or a switch result.
+sealed class DeviceScan(Func<LogitechDevice[]> scan)
 {
-    private LogitechDevice[] Scan() => engine.ScanDevices(forceRescan:true)
-        .Where(d => d.Vid == HidppEngine.LogitechVid && (receivers ? d.IsReceiver : filter == null || d.Transport == filter)
-                    && d.Transport != TransportType.GenericHid).ToArray();
-
-    public bool AllSent { get; private set; }
-    public Task<string> Discover() => Request(null);
-    public Task<string> Send(int channel) => Request(channel);
-    Task<string> Request(int? channel) => Task.Run(async () => {
-        var devices = Scan();
-        if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
-        var results = new List<string>();
-        bool sent = channel.HasValue;
-        foreach (var device in devices) {
-            var slot = device.IsReceiver ? $" · slot {device.DeviceIndex}" : "";
-            var result = await HidppEngine.VerifiedRequest(device,channel);
-            sent &= result == "Sent";
-            results.Add($"{device.Name} · {device.Transport}{slot} · {result}");
+    readonly object gate=new();
+    Task<LogitechDevice[]>? pending;
+    long started;
+    public void Invalidate() { lock(gate) pending=null; }
+    public Task<LogitechDevice[]> Get(bool consume, bool fresh=false) {
+        lock(gate) {
+            long now=Environment.TickCount64;
+            if(fresh || pending==null || pending.IsFaulted ||
+                (pending.IsCompleted && (now-started>30000 || pending.Result.Length==0))) {
+                started=now;
+                pending=Task.Run(scan);
+            }
+            var result=pending;
+            if(consume)pending=null;
+            return result;
         }
-        AllSent = sent;
-        return string.Join("\n", results);
-    });
+    }
+}
+
+sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=false) : IProvider
+{
+    public bool AllSent { get; private set; }
+    public Task<string> Discover() => Task.Run(()=>Request(null));
+    public Task<string> Send(int channel) => Task.Run(()=>Request(channel));
+    public async Task Prepare() {
+        try { await scan.Get(false).ConfigureAwait(false); }
+        catch(Exception) { /* A failed speculative scan is retried at the trigger. */ }
+    }
+    internal static async Task<string[]> Dispatch(LogitechDevice[] devices, Func<LogitechDevice,Task<string>> request) {
+        // Serialize slots on the same receiver. Independent handles need not wait for each other.
+        var results = new string[devices.Length];
+        var groups=Enumerable.Range(0,devices.Length).GroupBy(i=>devices[i].Path,StringComparer.OrdinalIgnoreCase);
+        await Task.WhenAll(groups.Select(async group=>{
+            foreach(int i in group.OrderByDescending(i=>devices[i].FeatureResolved))
+                results[i]=await request(devices[i]).ConfigureAwait(false);
+        }));
+        return results;
+    }
+    async Task<string> Request(int? channel) {
+        AllSent=false;
+        var candidates=await scan.Get(true,channel==null).ConfigureAwait(false);
+        var devices=candidates.Where(d => d.Vid == HidppEngine.LogitechVid &&
+            (receivers ? d.IsReceiver : filter == null || d.Transport == filter)
+            && d.Transport != TransportType.GenericHid).ToArray();
+        if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
+        var replies=await Dispatch(devices,d=>HidppEngine.VerifiedRequest(d,channel)).ConfigureAwait(false);
+        AllSent = channel.HasValue && replies.All(r=>r=="Sent");
+        return string.Join("\n",devices.Select((device,i)=>{
+            var slot = device.IsReceiver ? $" · slot {device.DeviceIndex}" : "";
+            return $"{device.Name} · {device.Transport}{slot} · {replies[i]}";
+        }));
+    }
 }
 
 sealed class Huawei : IProvider

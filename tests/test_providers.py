@@ -1,5 +1,7 @@
 import os
 import struct
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock, patch
 import pytest
 from lunifier.hidpp import LogitechDevice, TransportType
@@ -32,6 +34,77 @@ def test_read_only_and_invalid():
             validate_channel(value)
     with pytest.raises(ValueError):
         Huawei().send(2)
+
+
+def ready_device(name, path, slot):
+    dev = LogitechDevice(name, path, TransportType.BOLT, slot, pid=0xc548)
+    dev.is_active = dev._change_host_feature_resolved = True
+    dev.change_host_feature_index = 8
+    return dev
+
+
+def test_prepare_joins_inflight_scan_and_verifies_before_switch():
+    dev = ready_device("Mouse", b"/dev/hidraw3", 1)
+    engine = Mock()
+    entered, release = threading.Event(), threading.Event()
+    def scan(**kwargs):
+        entered.set()
+        assert release.wait(2)
+        return [dev]
+    engine.scan_devices.side_effect = scan
+    with ThreadPoolExecutor(2) as pool, patch.object(Logitech,"topology",return_value=()), \
+            patch("lunifier.providers.verify",return_value=False) as verify_live, \
+            patch.object(os,"open",return_value=99), patch.object(os,"close"), patch.object(os,"write") as write:
+        engine._executor = pool
+        provider = Logitech(engine)
+        provider.prepare()
+        assert entered.wait(1)
+        provider.prepare()
+        assert not verify_live.called and not write.called
+        release.set()
+        assert "Skipped" in provider.send(2)
+        verify_live.assert_called_once_with(99,dev)
+        assert not provider.all_sent and not write.called and engine.scan_devices.call_count == 1
+        provider.send(2)
+        assert engine.scan_devices.call_count == 2
+
+
+@pytest.mark.parametrize("reason",["removed","expired","empty","failed"])
+def test_prepared_scan_fallback(reason):
+    engine = Mock()
+    dev = ready_device("Mouse", b"/dev/hidraw3", 1)
+    first = {"empty":[],"failed":OSError()}.get(reason,[dev])
+    engine.scan_devices.side_effect = [first,[]]
+    with ThreadPoolExecutor(2) as pool, patch.object(Logitech,"topology",side_effect=[(1,), (2,) if reason=="removed" else (1,)]):
+        engine._executor = pool
+        provider = Logitech(engine)
+        provider.prepare()
+        if reason=="expired":
+            started, future = provider._prepared
+            provider._prepared = started-31, future
+        assert provider.send(2) == "No matching devices."
+        assert engine.scan_devices.call_count == 2 and not provider.all_sent
+
+
+def test_independent_paths_overlap_but_shared_slots_stay_serial():
+    engine = Mock()
+    engine.scan_devices.return_value = [ready_device("A",b"/dev/hidraw1",1),
+        ready_device("B",b"/dev/hidraw1",2),ready_device("C",b"/dev/hidraw2",1)]
+    parallel = threading.Barrier(2)
+    completed = []
+    def send(d, channel):
+        if d.name in ("A","C"):
+            parallel.wait(timeout=2)
+        else:
+            assert "A" in completed
+        completed.append(d.name)
+        return "Unavailable" if d.name=="B" else "Sent"
+    with ThreadPoolExecutor(2) as pool:
+        engine._executor = pool
+        provider = Logitech(engine)
+        provider._send_one = send
+        assert provider.send(2).splitlines() == ["A · Sent","B · Unavailable","C · Sent"]
+        assert not provider.all_sent
 
 
 def test_verify_identity_and_live_feature():

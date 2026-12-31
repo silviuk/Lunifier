@@ -23,4 +23,15 @@ for (const time of [800,950,1300]) assert.equal(gate.sample(c,-1,400,time),null)
 gate.sample(c,-50,400,1400);
 gate.sample(c,-1,400,1450);
 assert.deepEqual(gate.sample(c,-1,400,1600),['1','right',0.5]);
-console.log("Wayland sides, ratio, dwell, cooldown, rearm and double touch passed");
+const warm = new Gate();
+const calls = [];
+const sample = (x,t) => warm.sample({...c, twice:false},x,400,t,()=>calls.push(t));
+assert.equal(sample(-500,0),null);
+assert.equal(sample(-1,10),null);
+assert.equal(sample(-1,350),null);
+assert.deepEqual(calls,[10]);
+assert.deepEqual(sample(-1,360),['1','right',0.5]);
+assert.equal(sample(-500,400),null);
+assert.equal(sample(-1,800),null);
+assert.deepEqual(calls,[10,400]);
+console.log("Wayland sides, ratio, preparation, dwell, cooldown, rearm and double touch passed");

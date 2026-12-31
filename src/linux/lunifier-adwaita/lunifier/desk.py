@@ -1,4 +1,4 @@
-"""Lunifier 3.0 RC6. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC7. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -9,7 +9,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, GLib, GObject, Gio
-from .providers import providers
+from .providers import Logitech, providers
 from .edge_detector import ScreenEdgeDetector
 from .bt_link import get_local_bluetooth_mac
 from .paired import PairedLink, entry, valid_peer, safe_text, normalize_peer
@@ -70,7 +70,7 @@ def save_settings(cfg):
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC6", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC7", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -276,6 +276,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         for c in self.settings:
             c.connect("notify::selected", self.update)
         self.enabled.connect("notify::active", self.update)
+        self.enabled.connect("notify::active", lambda *_: self.prepare_switch())
         if self.maps:
             self.draw_layout()
         else:
@@ -435,6 +436,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.parked = None
             if self.detector:
                 self.detector.notify_switched_in(side)
+            self.prepare_switch()
             if self.wayland:
                 self.bridge.send(self.capture_layout({}), arrival=[side, ratio])
             else:
@@ -481,6 +483,13 @@ class Desk(Adw.ApplicationWindow, Advanced):
 
     def backend(self):
         return self.backends[self.provider.get_selected()]
+
+    def prepare_switch(self, detector=None):
+        backend = self.backend()
+        if (not self.closed and not self.busy and not self.prompt and self.enabled.get_active()
+                and (detector is None or detector is self.detector) and type(backend) is Logitech):
+            backend.prepare()
+        return False
 
     def close_desk(self, *_):
         if self.preview_timer and not self.closed:
@@ -554,6 +563,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 active_zone_pct=int(self.span.get_value()), knock_enabled=self.knock.get_active(),
                 knock_timeout_ms=int(self.timeout.get_value()), monitor_configs=layouts,
                 on_trigger_callback=lambda edge, x, y, ratio, mid, *_: GLib.idle_add(self.trigger, detector, layouts.get(str(mid), {}).get("edges", {}).get(edge), edge, ratio, x, y))
+            detector.prepare_switch = lambda: GLib.idle_add(self.prepare_switch, detector)
             if self.parked:
                 detector.notify_switched_out(*self.parked)
             self.detector = detector
@@ -601,8 +611,6 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if repeat_backend and not self.repeat.get_active():
             self.enabled.set_active(False)
         self.busy = True
-        self.update()
-        self.info.set_title("Working…")
         def worker():
             sent = repeat_backend is None
             try:
@@ -612,6 +620,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 result = f"Couldn’t complete the request. {exc}"
             GLib.idle_add(self.finish, result, sent)
         threading.Thread(target=worker, daemon=True).start()
+        self.update()
+        self.info.set_title("Working…")
 
     def finish(self, message, sent=False):
         self.busy = False

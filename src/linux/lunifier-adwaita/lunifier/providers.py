@@ -4,6 +4,7 @@ import os
 import select
 import struct
 import time
+import threading
 from pathlib import Path
 from .hidpp import HIDPPMaster, TransportType, LOGITECH_VID, PIDS_BOLT, PIDS_UNIFYING, PIDS_LIGHTSPEED
 
@@ -52,6 +53,39 @@ class Logitech:
     def __init__(self, engine, transport=None):
         self.all_sent = False
         self.engine, self.transport = engine, transport
+        self._lock = threading.Lock()
+        self._prepared = None
+
+    @staticmethod
+    def topology():
+        # hidraw numbers can be reused after a reconnect.
+        return tuple(sorted((p.name, p.stat().st_ino) for p in Path("/dev").glob("hidraw*")))
+
+    def prepare(self):
+        # Discovery only. A speculative request must never change channels.
+        with self._lock:
+            if self._prepared:
+                started, future = self._prepared
+                if not future.done() or (time.monotonic()-started < 30 and not future.exception()):
+                    return
+            self._prepared = time.monotonic(), self.engine._executor.submit(self._scan)
+
+    def _scan(self):
+        return self.topology(), self.devices()
+
+    def _targets(self):
+        with self._lock:
+            pending, self._prepared = self._prepared, None
+        if pending:
+            started, future = pending
+            try:
+                paths, devices = future.result()
+                if (time.monotonic()-started < 30 and devices and paths == self.topology()
+                        and any(self.ready(d) for d in devices)):
+                    return devices
+            except Exception:
+                pass  # Fall back to the normal fresh scan.
+        return self.devices()
 
     def devices(self):
         return [d for d in self.engine.scan_devices(force_rescan=True)
@@ -66,6 +100,8 @@ class Logitech:
                 and (1 <= d.device_index <= 6 if d.is_receiver else d.device_index == 255))
 
     def discover(self):
+        with self._lock:
+            self._prepared = None
         return "\n".join(f"{d.name} · {d.transport.value} · " +
                          ("Ready" if self.ready(d) else "Feature unverified")
                          for d in self.devices()) or "No devices found. Check pairing or reconnect your receiver."
@@ -73,29 +109,40 @@ class Logitech:
     def send(self, channel):
         validate_channel(channel)
         self.all_sent = False
-        success = True
-        results = []
-        for d in self.devices():
-            status = "Skipped (feature unverified)"
-            if self.ready(d):
-                buf = bytes((0x11, d.device_index, d.change_host_feature_index, 0x10, channel-1)) + bytes(15)
+        devices = self._targets()
+        # Keep receiver slots serial while allowing independent endpoints to overlap.
+        groups = {}
+        for i, d in enumerate(devices):
+            groups.setdefault(d.path, []).append((i,d))
+        statuses = [None] * len(devices)
+        def dispatch(group):
+            for i, d in group:
+                statuses[i] = self._send_one(d, channel)
+        if len(groups) > 1:
+            list(self.engine._executor.map(dispatch, groups.values()))
+        elif groups:
+            dispatch(next(iter(groups.values())))
+        self.all_sent = bool(devices) and all(s == "Sent" for s in statuses)
+        return "\n".join(f"{d.name} · {s}" for d,s in zip(devices,statuses)) or "No matching devices."
+
+    def _send_one(self, d, channel):
+        status = "Skipped (feature unverified)"
+        if self.ready(d):
+            buf = bytes((0x11, d.device_index, d.change_host_feature_index, 0x10, channel-1)) + bytes(15)
+            try:
+                fd = os.open(d.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
                 try:
-                    fd = os.open(d.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
-                    try:
-                        if verify(fd, d):
-                            status = "Sent" if os.write(fd, buf) == len(buf) else "Incomplete write"
-                        else:
-                            status = "Skipped (device changed or asleep)"
-                    finally:
-                        os.close(fd)
-                except PermissionError:
-                    status = "Permission denied"
-                except OSError:
-                    status = "Unavailable"
-            success = success and status == "Sent"
-            results.append(f"{d.name} · {status}")
-        self.all_sent = bool(results) and success
-        return "\n".join(results) or "No matching devices."
+                    if verify(fd, d):
+                        status = "Sent" if os.write(fd, buf) == len(buf) else "Incomplete write"
+                    else:
+                        status = "Skipped (device changed or asleep)"
+                finally:
+                    os.close(fd)
+            except PermissionError:
+                status = "Permission denied"
+            except OSError:
+                status = "Unavailable"
+        return status
 
 
 class Solaar(Logitech):

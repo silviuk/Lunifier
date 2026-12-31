@@ -23,16 +23,30 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC6" };
+        window = new Window { Title = "Lunifier 3.0 RC7" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
-        if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
-            presenter.PreferredMinimumWidth=(int)Math.Ceiling(380*scale);
-        int width=Math.Min((int)(940*scale),area.Width);
-        int height=Math.Min((int)(780*scale),area.Height);
+        void SetMinimum(double dpiScale) {
+            if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter) {
+                presenter.PreferredMinimumWidth=(int)Math.Ceiling(380*dpiScale);
+                presenter.PreferredMinimumHeight=(int)Math.Ceiling(340*dpiScale);
+            }
+        }
+        SetMinimum(scale);
+        int width=Math.Min((int)Math.Round(1000*scale),area.Width);
+        int height=Math.Min((int)Math.Round(810*scale),area.Height);
         window.AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X+(area.Width-width)/2,area.Y+(area.Height-height)/2,width,height));
         var view = new PanelView();
         window.Content = view.Root;
+        view.Root.Loaded+=(_,_)=>{
+            var root=view.Root.XamlRoot;
+            SetMinimum(root.RasterizationScale);
+            root.Changed+=(_,_)=>{
+                if(scale==root.RasterizationScale)return;
+                scale=root.RasterizationScale;
+                SetMinimum(scale);
+            };
+        };
         view.Chrome(window);
         if (PanelView.Testing) view.Root.Loaded += async (_,_) => {
             try { await view.Check(); Environment.Exit(0); }
@@ -63,11 +77,32 @@ sealed partial class PanelView
     readonly Dictionary<string,ComboBox> edges = new();
     readonly List<Button> channels = new();
     readonly HidppEngine engine = new();
+    readonly DeviceScan scanDevices;
     EdgeDetector? detector;
     bool busy;
     public static bool Testing => Environment.GetCommandLineArgs().Contains("--smoke");
     public async Task Check() {
         if(!ValidPeer(Normalize(" 10-23-45-67-89-ab ")) || ValidPeer(Normalize("00-00-00-00-00-00")))throw new Exception("Address normalization");
+        int scans=0;
+        var candidates=new LogitechDevice[] {
+            new(){Path="receiver",Name="sleeping"},new(){Path="receiver",Name="awake",FeatureResolved=true},
+            new(){Path="mouse",Name="other"} };
+        var prepared=new DeviceScan(()=>{Interlocked.Increment(ref scans);return candidates;});
+        await Task.WhenAll(prepared.Get(false),prepared.Get(false),prepared.Get(true));
+        if(scans!=1)throw new Exception("Repeated edge scan");
+        await prepared.Get(false);
+        prepared.Invalidate();
+        await prepared.Get(true);
+        if(scans!=3)throw new Exception("Stale device scan");
+        var other=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        bool awake=false;
+        var replies=await Logitech.Dispatch(candidates,async device=>{
+            if(device.Name=="awake") {await other.Task.WaitAsync(TimeSpan.FromSeconds(2));awake=true;}
+            if(device.Name=="sleeping" && !awake)throw new Exception("Receiver ordering");
+            if(device.Name=="other")other.SetResult(true);
+            return device.Name;
+        });
+        if(!replies.SequenceEqual(candidates.Select(d=>d.Name)))throw new Exception("Device result order");
         if(!repeat.IsOn || !confirm.IsOn)throw new Exception("New defaults");
         names[1].Text="Office";
         if(!tiles[1].label.Text.Contains("Office"))throw new Exception("Channel label");
@@ -87,6 +122,11 @@ sealed partial class PanelView
         if(Environment.GetCommandLineArgs().Contains("--check-overlay")){
             ShowPreview(true);
             if(bars.Count!=8)throw new Exception("Missing four-edge sample");
+            CheckStripColor();
+            theme.SelectedIndex=Root.ActualTheme==ElementTheme.Dark?1:2;
+            await Task.Delay(150);
+            CheckStripColor();
+            theme.SelectedIndex=0;
             ClearPreview();
         }
         edges["right"].SelectedIndex=2;
@@ -108,7 +148,7 @@ sealed partial class PanelView
             span.Value=100;
             ShowPreview(true);
             if(!bars.SequenceEqual(original))throw new Exception("Recreated preview windows");
-            await Task.Delay(2400);
+            for(int wait=0;wait<35 && bars.Count>0;wait++)await Task.Delay(100);
             if(bars.Count!=0)throw new Exception("Preview remained visible");
             span.Value=55;
         }
@@ -223,6 +263,7 @@ sealed partial class PanelView
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     public PanelView()
     {
+        scanDevices=new DeviceScan(()=>engine.ScanDevices(forceRescan:true).ToArray());
         BuildShell();
         repeat.IsOn=true;
         Tab("Dashboard","\uE80F");
@@ -318,9 +359,9 @@ sealed partial class PanelView
     bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 4 or 5;
     static bool NoSync=>Environment.GetEnvironmentVariable("LUNIFIER_NO_BTSYNC")=="1" || Environment.GetCommandLineArgs().Any(a=>a.ToLowerInvariant() is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
     IProvider Backend() => provider.SelectedIndex switch {
-        4=>new Logitech(engine,TransportType.Bluetooth),5=>new Logitech(engine,TransportType.Unifying,true),
-        1=>new Logitech(engine,TransportType.Bolt),2=>new Logitech(engine,TransportType.Unifying),
-        3=>new Huawei(),_=>new Logitech(engine,null)
+        4=>new Logitech(scanDevices,TransportType.Bluetooth),5=>new Logitech(scanDevices,TransportType.Unifying,true),
+        1=>new Logitech(scanDevices,TransportType.Bolt),2=>new Logitech(scanDevices,TransportType.Unifying),
+        3=>new Huawei(),_=>new Logitech(scanDevices,null)
     };
     void Save() {
         if(loading)return;
@@ -361,6 +402,10 @@ sealed partial class PanelView
         if(!enabled.IsOn || busy || prompt || Testing)return;
 
         var current=new EdgeDetector(config);
+        if(Backend() is Logitech logitech) {
+            current.PrepareSwitch=()=>{ _=logitech.Prepare(); };
+            if(parked==null) _=logitech.Prepare();
+        }
         if(parked is {} pos) current.NotifySwitchedOut(pos.Edge,pos.X,pos.Y);
         current.OnTriggerCallback=(edge,x,y,ratio,mid,ch)=>Root.DispatcherQueue.TryEnqueue(async ()=>{
             if(current==detector && config.GetMonitorConfig(mid).Edges.TryGetValue(edge,out var requested) && requested is int target && target is >=1 and <=3) {
@@ -373,8 +418,12 @@ sealed partial class PanelView
     }
     async Task Run(Func<Task<string>> operation) {
         if(busy || closed)return;
-        busy=true; Update(); status.Text="Working…";
-        try {ShowResults(await operation());}
+        busy=true;
+        try {
+            var work=operation();
+            Update(); status.Text="Working…";
+            ShowResults(await work);
+        }
         catch(Exception ex){status.Text="Couldn’t complete the request. "+ex.Message;}
         finally {busy=false;Update();}
     }

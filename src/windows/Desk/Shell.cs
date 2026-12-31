@@ -18,7 +18,7 @@ sealed partial class PanelView {
     readonly Grid shell = new();
     readonly Grid titleBar = new(){Height=42,Padding=new Thickness(16,0,0,0)};
     readonly StackPanel rail = new(){Spacing=5,Padding=new Thickness(8,16,8,0)};
-    readonly StackPanel page = new(){Spacing=14};
+    readonly StackPanel page = new(){Spacing=14,VerticalAlignment=VerticalAlignment.Top};
     readonly ScrollViewer scroll = new(){HorizontalContentAlignment=HorizontalAlignment.Stretch,HorizontalScrollMode=ScrollMode.Disabled,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
     readonly List<(Button button,StackPanel content,TextBlock text,Border mark,FontIcon icon)> tabs=new();
     readonly List<Action> paint=new();
@@ -55,11 +55,10 @@ sealed partial class PanelView {
         shell.ColumnDefinitions.Add(new(){Width=new GridLength(176)});
         shell.ColumnDefinitions.Add(new());
         shell.Children.Add(new ScrollViewer{Content=rail,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled});
-        // Cap the reading width without centering the page as the window grows.
-        var viewport=new Grid();
-        viewport.ColumnDefinitions.Add(new(){MaxWidth=860});
-        viewport.Children.Add(page);
-        scroll.Content=viewport;
+        scroll.VerticalContentAlignment=VerticalAlignment.Top;
+        scroll.Content=page;
+        scroll.SizeChanged+=(_,_)=>FitLog();
+        page.SizeChanged+=(_,_)=>FitLog();
         var panel=new Border{Child=scroll,CornerRadius=new CornerRadius(12,0,0,0),BorderThickness=new Thickness(1,1,0,0)};
         Grid.SetColumn(panel,1);
         shell.Children.Add(panel);
@@ -92,6 +91,13 @@ sealed partial class PanelView {
         foreach(var apply in paint)apply();
         PaintTabs();
         PaintChannels();
+        if(bars.Count>0)ShowPreview(false,refresh:true);
+    }
+    void FitLog() {
+        if(!logs.IsLoaded || activeTab!=tabs.Count-1 || logs.ActualHeight<=0 || scroll.ActualHeight<=0)return;
+        // Account for wrapped labels, text scaling and extra status lines.
+        double height=Math.Max(logs.MinHeight,Math.Floor(scroll.ActualHeight-(page.DesiredSize.Height-logs.ActualHeight)));
+        if(Math.Abs(logs.Height-height)>=1)logs.Height=height;
     }
     void Resize() {
         // Let the rail grow gradually so expanding labels never displaces the page.
@@ -253,7 +259,7 @@ sealed partial class PanelView {
         var icon=Icon("\uE7F4",22);
         var title=Title($"Channel {i}",15);
         var detail=Label("");
-        detail.FontSize=12;
+        detail.FontSize=14;
         title.TextAlignment=detail.TextAlignment=TextAlignment.Center;
         stack.Children.Add(icon);stack.Children.Add(title);stack.Children.Add(detail);
         var tile=new Border{Child=stack,Padding=new Thickness(3,14,3,14),CornerRadius=new CornerRadius(9),BorderThickness=new Thickness(1)};
@@ -337,6 +343,17 @@ sealed partial class PanelView {
         }
         Root.Width=double.NaN;
         Root.HorizontalAlignment=old;
+        Select(tabs.Count-1);
+        Root.Height=510;
+        await Task.Delay(130);
+        Root.UpdateLayout();
+        double compact=logs.ActualHeight;
+        Root.Height=850;
+        await Task.Delay(150);
+        Root.UpdateLayout();
+        if(logs.ActualHeight<compact+160 || scroll.ScrollableHeight>2)
+            throw new Exception($"Log sizing: {compact} to {logs.ActualHeight}, overflow {scroll.ScrollableHeight}");
+        Root.Height=double.NaN;
         Select(0);
     }
 }

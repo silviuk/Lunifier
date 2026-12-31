@@ -32,6 +32,7 @@ namespace Lunifier.Windows.Core
         public Dictionary<string, MonitorEdgeConfig> MonitorConfigs { get; set; } = new();
 
         public Action<string, int, int, double, string, int>? OnTriggerCallback { get; set; }
+        public Action? PrepareSwitch { get; set; }
 
         private bool _running;
         private Thread? _thread;
@@ -316,6 +317,7 @@ namespace Lunifier.Windows.Core
                             {
                                 AppLogger.Log("EdgeDetector", $"Physical mouse movement detected on host ({lx}, {ly}) -> ({x}, {y})");
                                 NotifySwitchedIn(_switchedOutEdge);
+                                PrepareSwitch?.Invoke();
                                 _lastKnownCursorPos = (x, y);
                                 Thread.Sleep(50);
                                 continue;
@@ -372,6 +374,7 @@ namespace Lunifier.Windows.Core
                             _currentEdge = key;
                             _currentMonitorId = mid;
                             _holdStartTime = now;
+                            PrepareSwitch?.Invoke();
                             AppLogger.Log("EdgeDetector", $"Cursor reached border '{edge}' on Monitor {mid} at ({x}, {y}) [Ratio: {ratio:F2}] -> Holding for {HoldDelayMs}ms...");
                         }
                         else

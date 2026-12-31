@@ -449,7 +449,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 RC6",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 RC7",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

@@ -38,6 +38,7 @@ sealed class Desktop : IDisposable
     [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint window,int flags);
     [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint window);
     readonly Action changed;
+    public Action? DevicesChanged { get; set; }
     readonly Func<int,string> label;
     readonly Func<bool> running;
     readonly Window window;
@@ -71,6 +72,7 @@ sealed class Desktop : IDisposable
         return true;
     }
     nint Message(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
+        if(m==0x219 || m==0x218) DevicesChanged?.Invoke();
         // Display topology, DPI, suspend/resume and session lock/unlock.
         if(m==0x7e || m==0x2e0 || (m==0x218 && w is 4 or 7 or 18) || (m==0x2b1 && w is 7 or 8))
             window.DispatcherQueue.TryEnqueue(()=>changed());

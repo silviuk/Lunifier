@@ -167,6 +167,8 @@ class ShellBridge:
             self.motion += 1
         elif edge == "changed":
             w.queue_refresh()
+        elif edge == "prepare":
+            w.prepare_switch()
         elif edge == "key" and w.keys.get_active() and ratio in (1, 2, 3):
             w.shortcut(int(ratio))
         elif w.enabled.get_active() and not w.busy and not w.prompt and 0 <= ratio <= 1:

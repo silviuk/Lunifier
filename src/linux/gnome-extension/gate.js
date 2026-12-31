@@ -1,4 +1,4 @@
-// Coordinates stay in the compositor. Only completed gestures cross D-Bus.
+// Coordinates stay in the compositor. Preparation never authorizes switching.
 export class Gate {
     constructor() {
         this.until = 0;
@@ -8,11 +8,12 @@ export class Gate {
         this.inside = false;
     }
 
-    sample(config, x, y, now) {
+    sample(config, x, y, now, prepare) {
         if (this.away) {
             if (Math.hypot(x - this.away.x, y - this.away.y) > 50) {
                 this.away = null;
                 this.until = now + config.cooldown;
+                prepare?.();
             }
             return null;
         }
@@ -30,6 +31,7 @@ export class Gate {
         if (this.held !== key) {
             this.held = key;
             this.since = now;
+            prepare?.();
             return null;
         }
         if (now-this.since < (config.twice ? Math.min(100,config.delay) : config.delay)) return null;

@@ -21,7 +21,8 @@ sealed partial class PanelView {
     readonly ToggleSwitch minimized=new(){Header="Start in the tray"};
     readonly ToggleSwitch resume=new(){Header="Enable configured edges on launch"};
     readonly ComboBox level=Choice("Logging",["Normal","Debug","Off"]);
-    readonly TextBox logs=new(){IsReadOnly=true,AcceptsReturn=true,Height=190,TextWrapping=TextWrapping.Wrap};
+    readonly TextBox logs=new(){IsReadOnly=true,AcceptsReturn=true,Height=190,MinHeight=128,
+        HorizontalAlignment=HorizontalAlignment.Stretch,TextWrapping=TextWrapping.Wrap};
     readonly Dictionary<string,MonitorEdgeConfig> maps=new();
     List<MonitorInfo> monitors=MonitorManager.GetMonitors();
     [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)]
@@ -197,12 +198,14 @@ sealed partial class PanelView {
         Tab("Diagnostics","\uE9D9");
         Card("Activity log","\uE9F9");
         body.Children.Add(level);
+        ScrollViewer.SetVerticalScrollBarVisibility(logs,ScrollBarVisibility.Auto);
+        logs.Loaded+=(_,_)=>FitLog();
         body.Children.Add(logs);
         var row=new StackPanel{Orientation=Orientation.Horizontal,Spacing=8};
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 RC6 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 RC7 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

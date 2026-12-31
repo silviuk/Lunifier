@@ -32,6 +32,7 @@ sealed partial class PanelView {
             if(channel==0){if(enabled.IsEnabled && !busy)enabled.IsOn=!enabled.IsOn;}
             else await Switch(channel,true);
         },()=>enabled.IsOn,RefreshDisplays,ChannelName);
+        desktop.DevicesChanged=scanDevices.Invalidate;
         hotkeys.Toggled+=(_,_)=>{
             if(!desktop.Shortcuts(hotkeys.IsOn)) {
                 hotkeys.IsOn=false;
@@ -130,6 +131,7 @@ sealed partial class PanelView {
             if(align.IsOn && Entry(edge) is string entry) {
                 parked=null;
                 detector?.NotifySwitchedIn(entry);
+                detector?.PrepareSwitch?.Invoke();
                 if(Desktop.GetCursorPos(out var point) &&
                    MonitorManager.GetMonitorForPoint(MonitorManager.GetMonitors(),point.X,point.Y) is { } display)
                     CursorHelper.PositionAtEntry(entry,ratio,(display.Left,display.Top,display.Right,display.Bottom));

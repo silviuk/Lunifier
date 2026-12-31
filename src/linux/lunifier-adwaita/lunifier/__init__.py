@@ -4,5 +4,5 @@ Seamless Logitech Easy-Switch Flow across Systems.
 Author: Silviu Vlasceanu
 """
 
-__version__ = "3.0.0rc6"
+__version__ = "3.0.0rc7"
 __author__ = "Silviu Vlasceanu"

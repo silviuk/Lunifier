@@ -75,6 +75,7 @@ class ScreenEdgeDetector:
         self.knock_timeout_ms = knock_timeout_ms
         self.monitor_configs = monitor_configs or {}
         self.on_trigger_callback = on_trigger_callback
+        self.prepare_switch = None
 
         self._wait_for_exit = False
         self._running = False
@@ -383,6 +384,8 @@ class ScreenEdgeDetector:
                         if (dx * dx + dy * dy) > 2500:  # Deliberate movement > 50 pixels
                             log("EdgeDetector", f"Physical mouse movement detected on host ({lx}, {ly}) -> ({x}, {y})")
                             self.notify_switched_in(self._switched_out_edge)
+                            if self.prepare_switch:
+                                self.prepare_switch()
                             self._last_known_cursor_pos = (x, y)
                             time.sleep(0.05)
                             continue
@@ -419,6 +422,8 @@ class ScreenEdgeDetector:
                         self._current_edge = key
                         self._current_monitor_id = mid
                         self._hold_start_time = now
+                        if self.prepare_switch:
+                            self.prepare_switch()
                     else:
                         elapsed_ms = (now - self._hold_start_time) * 1000
                         required_hold = (min(100, self.hold_delay_ms) if self.knock_enabled else self.hold_delay_ms)
