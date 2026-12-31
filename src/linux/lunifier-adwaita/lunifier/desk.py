@@ -1,4 +1,4 @@
-"""Lunifier 3.0 RC8. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC9. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -24,7 +24,7 @@ WAYLAND_SHARING = "Allow in GNOME for this connection only. Text can include pas
 EDGES = ("Left", "Right", "Top", "Bottom")
 
 
-from .advanced import Advanced, action, read_legacy
+from .advanced import Advanced, action, read_legacy, validate_profile
 
 
 def migrate_settings(raw):
@@ -81,7 +81,7 @@ class Page(Gtk.ScrolledWindow):
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC8", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC9", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -134,6 +134,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         page.add(switching)
         self.enabled = Adw.SwitchRow(title="Edge switching")
         switching.add(self.enabled)
+        self.clear_conflicts = action(switching, "Clear edges pointing to this computer", self.clear_local_edges)
         group = Adw.PreferencesGroup(title="Easy-Switch")
         page.add(group)
         self.protect_settings = False
@@ -141,8 +142,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         cfg = {}
         try:
             cfg = json.loads(PATH.read_text(encoding="utf-8-sig"))
-            if not isinstance(cfg, dict):
-                raise ValueError
+            validate_profile(cfg)
         except FileNotFoundError:
             try:
                 cfg = migrate_settings(read_legacy())
@@ -191,14 +191,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         page.add(hardware)
         # Migrate the original connection IDs. Never resume a removed mode.
         old = cfg.get("Connection",0)
-        if type(old) is not int or old not in (0,1,2,3,6,7,8):
+        if type(old) is not int or old not in (0,1,2,6,7,8):
             cfg["resume"] = False
             old = 0
-        cfg["Connection"] = old-2 if old>=6 else old
+        cfg["Connection"] = old-3 if old>=6 else old
         self.connections = Adw.ExpanderRow(title="Connection")
         hardware.add(self.connections)
         self.provider = combo(self.connections, "Connection", ["Automatic · all Logitech devices", "Logi Bolt",
-                                    "Unifying", "Huawei WYN · discovery only", "Bluetooth only", "USB receivers only", "Solaar"])
+                                    "Unifying", "Bluetooth only", "USB receivers only", "Solaar"])
         self.provider.set_use_subtitle(True)
         self.info = Adw.ActionRow(title=notice or "Wake your mouse or keyboard, then check devices.", use_markup=False)
         hardware.add(self.info)
@@ -307,6 +307,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             from .wayland import ShellBridge
             self.bridge = ShellBridge(self)
         self.watch_displays()
+        self.keep_result = False
         self.refresh_generation = 0
         self.refreshing = False
         self.refresh_timer = 0
@@ -317,6 +318,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.provider.connect("notify::selected", lambda *_: GLib.idle_add(self.refresh_once))
         if not self.wayland:
             self.resume_edges()
+
+    def clear_local_edges(self):
+        here = self.home.get_selected()+1
+        for m in self.monitors:
+            layout = self.maps.get(m.id)
+            if layout and layout["enabled"]:
+                layout["edges"] = {e:c for e,c in layout["edges"].items() if c != here}
+        self.draw_layout()
 
     def validate_first(self, *_):
         if not self.loading and self.first_target.get_selected() == self.home.get_selected():
@@ -337,7 +346,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if self.closed:
             return False
         if (self.refreshing or self.busy or self.prompt or not self.get_mapped()
-                or self.stack.get_visible_child_name() != "desk" or self.provider.get_selected()==3):
+                or self.stack.get_visible_child_name() != "desk"):
             return True
         backend, generation = self.backend(), self.refresh_generation
         self.refreshing = True
@@ -348,7 +357,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 return False
             lines = result.splitlines()
             self.show_devices(lines if all(" · " in line for line in lines) else [])
-            if not self.protect_settings and not self.info.get_title().startswith(("Imported","Couldn’t")):
+            if not self.keep_result and not self.protect_settings and not self.info.get_title().startswith(("Imported","Couldn’t")):
                 self.info.set_title("Ready" if self.device_rows else "Wake your devices or check the connection.")
             return False
         def scan():
@@ -511,10 +520,10 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.tracker.stop()
             self.tracker = None
 
-    def refresh_link(self, supported, mode, here):
+    def refresh_link(self, supported, here):
         mac = normalize_peer(self.address.get_text())
         other = self.remote.get_selected() + 1
-        valid = not self.no_sync and supported and mode in (0,1,2,4,5,6) and valid_peer(mac) and here != other
+        valid = not self.no_sync and supported and valid_peer(mac) and here != other
         self.link.set_sensitive(valid)
         if not valid:
             self.link.set_active(False)
@@ -660,14 +669,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 row.remove_css_class("accent")
             self.indicators[n-1].set_from_icon_name("object-select-symbolic" if n == here else "go-next-symbolic")
             row.set_subtitle("This computer" if n == here else "Switch")
-            row.set_activatable(n != here and mode != 3 and not self.busy)
-            row.set_sensitive(mode != 3 and not self.busy)
+            row.set_activatable(n != here and not self.busy)
+            row.set_sensitive(not self.busy)
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
         cfg = {c.get_title(): c.get_selected() for c in self.settings if c not in self.edges}
         cfg.update({k:c.get_selected() for k,c in zip(EDGES,self.edges)})
-        cfg["Connection"] = mode+2 if mode>=4 else mode
+        cfg["Connection"] = mode+3 if mode>=3 else mode
         layouts = self.capture_layout(cfg)
         cfg.update({f"name{i}": entry.get_text()[:32] for i, entry in enumerate(self.names)})
         cfg.update(keys=self.keys.get_active(), confirm=self.confirm.get_active())
@@ -682,21 +691,26 @@ class Desk(Adw.ApplicationWindow, Advanced):
         targets = [ch for m in layouts.values() if m["enabled"] for ch in m["edges"].values()]
         x11 = not os.getenv("WAYLAND_DISPLAY") and bool(os.getenv("DISPLAY"))
         supported = x11 or bool(self.bridge and self.bridge.ready)
-        self.refresh_link(supported, mode, here)
+        self.refresh_link(supported, here)
         self.keys.set_sensitive(supported)
         self.keys.set_subtitle("Ctrl + Alt + 1, 2 or 3" if supported else "Enable the Lunifier GNOME extension for shortcuts.")
         self.draw_area()
         self.preview.set_sensitive(supported and (self.sample_display() is not None or any(ch != here for ch in targets)))
-        allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and supported
+        allowed = any(ch != here for ch in targets) and supported
+        self.clear_conflicts.set_visible(here in targets)
+        if here in targets:
+            layouts = {mid:dict(m,edges={e:c for e,c in m["edges"].items() if c!=here})
+                       for mid,m in layouts.items()}
         self.validate_first()
         self.setup.set_visible(not self.protect_settings and not any(m["edges"] for m in self.maps.values())
-                               and mode != 3 and bool(self.monitors) and self.use_display.get_active())
+                               and bool(self.monitors) and self.use_display.get_active())
         self.setup.set_subtitle(self.display.get_selected_item().get_string() if len(self.monitors)>1 and self.display.get_selected_item() else "")
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
             self.parked = None
-        self.enabled.set_subtitle(("Switch when the pointer reaches an assigned edge." if allowed else "Assign an edge to another channel to get started.") if supported
+        self.enabled.set_subtitle("Edges pointing here are ignored. Other assignments still work." if supported and here in targets else
+                                  ("Switch when the pointer reaches an assigned edge." if allowed else "Assign an edge to another channel to get started.") if supported
                                   else "Enable Lunifier in GNOME Extensions, then reopen this page. Manual switching works without it.")
         if not allowed:
             self.enabled.set_active(False)
@@ -757,6 +771,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             return
         if repeat_backend and not self.repeat.get_active():
             self.enabled.set_active(False)
+        self.keep_result = repeat_backend is not None
         self.refresh_generation += 1
         self.busy = True
         def worker():
@@ -776,7 +791,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if not self.closed:
             # A sleeping receiver slot must not override the user's rearm preference.
             lines = message.splitlines()
-            if lines and all(" · " in line for line in lines) and self.provider.get_selected() != 3:
+            if lines and all(" · " in line for line in lines):
                 self.show_devices(lines)
                 self.info.set_title("No devices responded. See Diagnostics." if not self.device_rows else
                                     "Some devices didn’t respond. See Diagnostics." if len(self.device_rows)<len(lines) else

@@ -123,6 +123,7 @@ private final class ScanReport {
         }
     }
     private var refreshing = false
+    private var keepResult=false
     func refresh() async {
         guard !busy, !refreshing, !monitor.paused, deskWindow?.isVisible == true,
               ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] == nil else { return }
@@ -133,25 +134,31 @@ private final class ScanReport {
         guard !busy, family == filter, slot == selected, !Task.isCancelled else { return }
         devices = rows
         let message = rows.isEmpty ? "Wake your devices or check Input Monitoring." : "Ready"
-        if status != message { status = message }
+        if !keepResult && status != message { status = message }
     }
     @Published var busy = false
     func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5) {
         guard !busy, (0...3).contains(channel), (0...4).contains(family), (0...6).contains(slot) else { return }
         busy = true
+        keepResult = channel != 0
         monitor.paused = true
         let session = sync.generation, share = sync.share
         status = "Checking devices…"
         Task {
             let filter=Int32(family), selected=Int32(slot)
             let (count, rows) = await DeviceQueue.shared.run(Int32(channel),filter,selected)
-            if channel > 0 && count > 0 && sync.generation == session {
+            // If a previously verified slot slept during this switch, keep local
+            // successes but never authorize a partial clipboard transfer.
+            let missing = channel > 0 && devices.contains { prior in
+                !rows.contains { $0.detail == prior.detail && $0.slot == prior.slot && $0.name == prior.name }
+            }
+            if channel > 0 && count > 0 && !missing && sync.generation == session {
                 sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
             }
             devices = rows
             // A sleeping receiver slot must not turn off automatic rearming.
             monitor.paused = false
-            switch count {
+            switch missing && count > 0 ? -3 : count {
             case -3: status = "Some devices may have switched. Check each device before retrying."
             case -2: status = "Connect only one receiver."
             case -1: status = "Check your connection and Input Monitoring access."
@@ -413,7 +420,7 @@ struct DeskView: View {
 
         VStack(spacing:6) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:64,height:64)
-            Text("Lunifier 3.0 RC8").font(.headline)
+            Text("Lunifier 3.0 RC9").font(.headline)
             Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
             Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
         }.frame(maxWidth:.infinity).padding(.vertical,10)
@@ -441,7 +448,6 @@ struct DeskView: View {
 
     }
 
-    #if DEBUG
     @MainActor private func capturePages(_ folder: String) async {
         try? await Task.sleep(for: .seconds(1))
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
@@ -489,7 +495,6 @@ struct DeskView: View {
         }
         exit(0)
     }
-    #endif
 
     @ViewBuilder private var setup: some View {
         if let screen = control.monitor.screens.first, !control.armed,
@@ -553,13 +558,11 @@ struct DeskView: View {
             .navigationSubtitle(control.armed ? (control.busy || asking ? "Paused" : "Edge switching active") : "Edge switching off")
             .frame(minWidth: 380, maxWidth: .infinity)
         }
-        #if DEBUG
         .task {
             if let folder = ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] {
                 await capturePages(folder)
             }
         }
-        #endif
         .preferredColorScheme(theme == 0 ? nil : (theme == 1 ? .light : .dark))
         .confirmationDialog("Switch to "+title(pending)+"?", isPresented: $asking, titleVisibility: .visible) {
             Button("Switch to "+title(pending)) { confirm() }

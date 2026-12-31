@@ -3,5 +3,5 @@
     "name": "Lunifier",
     "description": "Use screen edges, shortcuts and optional clipboard sharing with Lunifier 3 on Wayland.",
     "shell-version": ["46", "47", "48", "49", "50"],
-    "version": 15
+    "version": 16
 }

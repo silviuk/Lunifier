@@ -238,6 +238,7 @@ export default class Lunifier extends Extension {
     }
 
     _preview(config) {
+        const accent = /^#[0-9a-f]{6}$/i.test(config.accent) ? config.accent : '#3584e4';
         this._clearBars();
         for (const m of config.preview) {
             for (const side of m.sides) {
@@ -247,7 +248,7 @@ export default class Lunifier extends Extension {
                 const x = m.x + (vertical ? (side === 'left' ? 0 : m.w-width) : (m.w-width)/2);
                 const y = m.y + (!vertical ? (side === 'top' ? 0 : m.h-height) : (m.h-height)/2);
                 const bar = new St.Widget({x,y,width,height,reactive:false,
-                    style:'background-color: #3584e4; border-radius: 2px;'});
+                    style:'background-color: ' + accent + '; border-radius: 2px;'});
                 this._bars.push(bar);
                 Main.uiGroup.add_child(bar);
             }

@@ -59,6 +59,33 @@ def clean_maps(raw):
     return result
 
 
+def validate_profile(cfg):
+    """Reject malformed layouts before falling back to legacy edge fields."""
+    if not isinstance(cfg, dict):
+        raise ValueError("Invalid profile")
+    for field in ("monitor_configs", "outputs", "unmatched"):
+        layouts = cfg.get(field, {})
+        if not isinstance(layouts, dict):
+            raise ValueError(field)
+        for key, layout in layouts.items():
+            if (not key or (field != "outputs" and not (key.isdecimal() and len(key)<=2))
+                    or not isinstance(layout, dict) or type(layout.get("enabled", True)) is not bool
+                    or not isinstance(layout.get("edges"), dict)):
+                raise ValueError(field)
+            for edge, channel in layout["edges"].items():
+                if edge not in SIDES or (channel is not None and
+                        (type(channel) is not int or channel not in (1,2,3))):
+                    raise ValueError(field)
+    for name in ("This computer","Other computer","Theme","Logging"):
+        if name in cfg and (type(cfg[name]) is not int or cfg[name] not in range(3)):
+            raise ValueError(name)
+    for name in ("Left","Right","Top","Bottom"):
+        if name in cfg and (type(cfg[name]) is not int or cfg[name] not in range(4)):
+            raise ValueError(name)
+    if cfg.get("resume") is True and "This computer" not in cfg:
+        raise ValueError("Missing home channel")
+
+
 def read_legacy():
     path = Path(GLib.get_user_config_dir()) / "lunifier/config.json"
     raw = json.loads(path.read_text(encoding="utf-8-sig"))
@@ -148,6 +175,20 @@ class Advanced:
             keys.append(key)
         return keys
 
+    def keep_unmatched(self):
+        for key, layout in self.maps.items():
+            if int(key) >= len(self.monitors) and layout["edges"]:
+                self.unmatched[key] = layout
+
+    def apply_unmatched(self, key):
+        current = str(self.display.get_selected())
+        if key not in self.unmatched or self.maps.get(current, {}).get("edges"):
+            return
+        self.enabled.set_active(False)
+        self.resume.set_active(False)
+        self.maps[current] = self.unmatched.pop(key)
+        self.draw_layout()
+
     def restore_outputs(self):
         self.output_keys = self.display_keys()
         if self.saved_outputs:
@@ -220,6 +261,9 @@ class Advanced:
         self.overlay = BorderOverlayManager(self)
         self.monitors = self.read_displays()
         self.maps = clean_maps(cfg.get("monitor_configs"))
+        self.unmatched = clean_maps(cfg.get("unmatched"))
+        if not cfg.get("outputs"):
+            self.keep_unmatched()
         self.saved_outputs = {}
         raw = cfg.get("outputs")
         if isinstance(raw, dict):
@@ -230,6 +274,10 @@ class Advanced:
         self.restore_outputs()
         self.display = combo(group, "Display", [m.name for m in self.monitors])
         self.display.set_selected(0)
+        self.restore_rows = {}
+        for i in self.unmatched:
+            self.add_restore_row(group, i)
+        self.display_group = group
         self.use_display = Adw.SwitchRow(title="Use this display", active=True)
         group.add(self.use_display)
         self.host = Adw.EntryRow(title="Computer name")
@@ -239,6 +287,11 @@ class Advanced:
         self.use_display.connect("notify::active", self.update)
         self.display.connect("notify::selected", self.draw_layout)
         self.numbers = {}
+
+    def add_restore_row(self, group, key):
+        row = action(group, f"Use imported display {int(key)+1} layout here",
+                     lambda: self.apply_unmatched(key))
+        self.restore_rows[key] = row
 
     def spin(self, group, cfg, key, label, low, high, step, default):
         row = Adw.SpinRow.new_with_range(low, high, step)
@@ -309,7 +362,7 @@ class Advanced:
         if not self.use_display.get_active():
             hint = "This display is disabled."
         elif here in sides.values():
-            hint = "Choose a channel other than this computer’s."
+            hint = "Edges pointing here are inactive. Choose another channel or Off."
         elif sample:
             hint = "Sample only. Choose a destination channel above to use an edge."
         elif pct == 100:
@@ -366,6 +419,11 @@ class Advanced:
             if str(i) in self.maps:
                 self.saved_outputs[key] = self.maps[str(i)]
         cfg["outputs"] = self.saved_outputs
+        cfg["unmatched"] = self.unmatched
+        for key,row in self.restore_rows.items():
+            row.set_visible(key in self.unmatched and not self.maps[current]["edges"])
+            if key in self.unmatched:
+                row.set_subtitle(" · ".join(f"{e.title()} → {ch}" for e,ch in self.unmatched[key]["edges"].items()))
         cfg.update(monitor_configs=self.maps, host_name=self.host.get_text(), knock_enabled=self.knock.get_active(),
                    sync_cursor_position=self.align.get_active(), resume=self.resume.get_active(),
                    repeat=self.repeat.get_active(), minimized=self.minimized.get_active())
@@ -404,6 +462,11 @@ class Advanced:
         self.disconnect_peer()
         self.saved_outputs.clear()
         self.maps = raw["monitor_configs"]
+        self.unmatched.clear()
+        self.keep_unmatched()
+        for key in self.unmatched:
+            if key not in self.restore_rows:
+                self.add_restore_row(self.display_group, key)
         self.host.set_text(str(raw.get("host_name",socket.gethostname()))[:48])
         if type(raw.get("my_channel")) is int and raw["my_channel"] in (1,2,3):
             self.home.set_selected(raw["my_channel"]-1)
@@ -450,7 +513,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER)
         about.append(Gtk.Image(icon_name="lunifier", pixel_size=56))
-        about.append(Gtk.Label(label="Lunifier 3.0 RC8", css_classes=["title-2"]))
+        about.append(Gtk.Label(label="Lunifier 3.0 RC9", css_classes=["title-2"]))
         about.append(Gtk.Label(label="Silviu Vlasceanu · MIT License", css_classes=["dim-label"]))
         about.append(Gtk.LinkButton(uri="https://silviuk.github.io/Lunifier/", label="Lunifier website"))
         page.add(about)

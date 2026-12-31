@@ -1,5 +1,4 @@
 using Lunifier.Windows.Core;
-using Windows.Devices.Enumeration;
 
 namespace Desk;
 
@@ -13,14 +12,52 @@ interface IProvider
 sealed class DeviceScan(Func<LogitechDevice[]> scan)
 {
     readonly object gate=new();
+    internal Func<LogitechDevice,int?,CancellationToken,Task<string>> Verify { get; init; }=HidppEngine.VerifiedRequest;
+    internal Func<LogitechDevice,HashSet<byte>,Task<LogitechDevice[]>> Probe { get; init; }=HidppEngine.AwakeSlots;
+    CancellationTokenSource? checking;
+    int switches;
+    public CancellationTokenSource? Begin(bool switching) {
+        lock(gate) {
+            if(switching) {
+                switches++;
+                checking?.Cancel();
+                return null;
+            }
+            if(switches>0 || checking!=null)throw new OperationCanceledException();
+            return checking=new();
+        }
+    }
+    public void End(CancellationTokenSource? check) {
+        lock(gate) {
+            if(check==null)switches--;
+            else { checking=null; check.Dispose(); }
+        }
+    }
     public SemaphoreSlim Requests {get;}=new(1,1);
     Task<LogitechDevice[]>? pending;
     long started;
+    // Requests are serialized. Retain recently verified slots across dashboard refreshes.
+    readonly Dictionary<(string Path, ushort Pid, byte Slot),long> seen=new();
+    internal LogitechDevice[] Missing(LogitechDevice[] devices,string[] replies) {
+        long now=Environment.TickCount64;
+        foreach(var key in seen.Where(p=>now-p.Value>=30000).Select(p=>p.Key).ToArray())seen.Remove(key);
+        for(int i=0;i<devices.Length;i++) {
+            var d=devices[i];
+            if(d.IsReceiver && replies[i] is "Ready" or "Sent")seen[(d.Path,d.Pid,d.DeviceIndex)]=now;
+        }
+        var missing=new List<LogitechDevice>();
+        foreach(var (path,pid,slot) in seen.Keys) {
+            var receiver=devices.FirstOrDefault(d=>d.IsReceiver && d.Path==path && d.Pid==pid);
+            if(receiver!=null && !devices.Any(d=>d.Path==path && d.DeviceIndex==slot))
+                missing.Add(new(){Path=path,Pid=pid,DeviceIndex=slot,Name="Logitech device",Transport=receiver.Transport});
+        }
+        return missing.ToArray();
+    }
     public void Invalidate() { lock(gate) pending=null; }
     public Task<LogitechDevice[]> Get(bool consume, bool fresh=false) {
         lock(gate) {
             long now=Environment.TickCount64;
-            if(fresh || pending==null || pending.IsFaulted ||
+            if((fresh && pending?.IsCompleted==true) || pending==null || pending.IsFaulted ||
                 (pending.IsCompleted && (now-started>30000 || pending.Result.Length==0))) {
                 started=now;
                 pending=Task.Run(scan);
@@ -52,34 +89,50 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
         return results;
     }
     async Task<string> Request(int? channel) {
-        await scan.Requests.WaitAsync().ConfigureAwait(false);
-        try { return await RequestExclusive(channel).ConfigureAwait(false); }
-        finally { scan.Requests.Release(); }
+        var check=scan.Begin(channel.HasValue);
+        var token=check?.Token ?? CancellationToken.None;
+        try {
+            await scan.Requests.WaitAsync(token).ConfigureAwait(false);
+            try { return await RequestExclusive(channel,token).ConfigureAwait(false); }
+            finally { scan.Requests.Release(); }
+        } finally { scan.End(check); }
     }
-    async Task<string> RequestExclusive(int? channel) {
+    async Task<string> RequestExclusive(int? channel,CancellationToken token) {
         AllSent=false;
-        var candidates=await scan.Get(true,channel==null).ConfigureAwait(false);
+        var candidates=await scan.Get(channel.HasValue,channel==null).WaitAsync(token).ConfigureAwait(false);
         var devices=candidates.Where(d => d.Vid == HidppEngine.LogitechVid &&
             (receivers ? d.IsReceiver : filter == null || d.Transport == filter)
             && d.Transport != TransportType.GenericHid).ToArray();
         if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
-        var replies=await Dispatch(devices,d=>HidppEngine.VerifiedRequest(d,channel)).ConfigureAwait(false);
+        async Task<string> SendOne(LogitechDevice d) {
+            token.ThrowIfCancellationRequested();
+            return await scan.Verify(d,channel,token).ConfigureAwait(false);
+        }
+        var replies=await Dispatch(devices,SendOne).ConfigureAwait(false);
+        if(channel.HasValue) {
+            var receivers=devices.Where(d=>d.IsReceiver).GroupBy(d=>d.Path,StringComparer.OrdinalIgnoreCase);
+            var results=await Task.WhenAll(receivers.Select(async group=>{
+                var known=group.Select(d=>d.DeviceIndex).ToHashSet();
+                try {
+                    var found=await scan.Probe(group.First(),known).ConfigureAwait(false);
+                    var sent=await Dispatch(found,SendOne).ConfigureAwait(false);
+                    return (found,sent);
+                } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {
+                    return (new[]{group.First()},new[]{"Could not check remaining slots"});
+                }
+            })).ConfigureAwait(false);
+            devices=[..devices,..results.SelectMany(pair=>pair.Item1)];
+            replies=[..replies,..results.SelectMany(pair=>pair.Item2)];
+        }
+        var missing=scan.Missing(devices,replies);
+        if(channel.HasValue && missing.Length>0) {
+            devices=[..devices,..missing];
+            replies=[..replies,..Enumerable.Repeat("No response",missing.Length)];
+        }
         AllSent = channel.HasValue && replies.All(r=>r=="Sent");
         return string.Join("\n",devices.Select((device,i)=>{
             var slot = device.IsReceiver ? $" · slot {device.DeviceIndex}" : "";
             return $"{device.Name} · {device.Transport}{slot} · {replies[i]}";
         }));
     }
-}
-
-sealed class Huawei : IProvider
-{
-    public async Task<string> Discover()
-    {
-        var selector = Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceService
-            .GetDeviceSelectorFromUuid(new Guid("0000fe40-cc7a-482a-984a-7f2ed5b3e512"));
-        var services = await DeviceInformation.FindAllAsync(selector);
-        return $"{services.Count} ScreenHop service(s) found. Read-only until hardware recovery is verified.";
-    }
-    public Task<string> Send(int channel) => throw new NotSupportedException("Huawei discovery only.");
 }

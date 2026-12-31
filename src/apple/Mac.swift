@@ -159,6 +159,15 @@ struct EdgeSettings: View {
             Toggle("Use this display",isOn:layout.enabled)
         }.disabled(monitor.armed || model.busy)
         Section("Active Area") {
+            if home > 0 && layout.wrappedValue.channels.contains(home) {
+                Text("Edges pointing to this Mac are inactive.").foregroundStyle(.secondary)
+                Button("Clear those edges") {
+                    layout.wrappedValue.channels = layout.wrappedValue.channels.map { $0 == home ? 0 : $0 }
+                }.disabled(monitor.armed || model.busy)
+            }
+            if layout.wrappedValue.sample {
+                Text("Sample only. Choose a destination below to use an edge.").foregroundStyle(.secondary)
+            }
             let sides = layout.wrappedValue.highlights(home: home)
             let frame = monitor.screens.first { EdgeMonitor.id($0) == id }?.frame
             let aspect = min(3.5, max(0.55, (frame?.width ?? 16) / max(1, frame?.height ?? 9)))
@@ -187,9 +196,6 @@ struct EdgeSettings: View {
             }.disabled(!layout.wrappedValue.enabled).frame(maxWidth:.infinity).padding(.vertical,8)
             Slider(value:$span,in:10...100,step:5) { Text("Active length") }
                 .onChange(of:span) { _, value in monitor.preview(home:home,span:value,display:id) }
-            if layout.wrappedValue.sample {
-                Text("Sample only. Choose a destination above to use an edge.").foregroundStyle(.secondary)
-            }
             Button(layout.wrappedValue.sample ? "Preview all four edges" : "Preview active edges") {
                 monitor.preview(home:home,span:span,display:id)
             }.disabled(sides.isEmpty)

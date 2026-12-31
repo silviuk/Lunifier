@@ -97,10 +97,12 @@ sealed class Desktop : IDisposable
         }
         return true;
     }
+    internal static bool RequiresPause(uint message,nuint code) =>
+        message==0x7e || (message==0x218 && code is 4 or 7 or 18) || (message==0x2b1 && code is 7 or 8);
     nint Message(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
         if(m==0x219 || m==0x218) DevicesChanged?.Invoke();
-        // Display topology, DPI, suspend/resume and session lock/unlock.
-        if(m==0x7e || m==0x2e0 || (m==0x218 && w is 4 or 7 or 18) || (m==0x2b1 && w is 7 or 8))
+        // The window handles its own DPI changes. Only reset for display, power or session events.
+        if(RequiresPause(m,w))
             window.DispatcherQueue.TryEnqueue(()=>changed());
         if((m==0x8080 && l is 0x202 or 0x205) || (m==0x312 && keys.Contains((int)w))) {
             window.DispatcherQueue.TryEnqueue(()=>{

@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC8" };
+        window = new Window { Title = "Lunifier 3.0 RC9" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         void SetMinimum(double dpiScale) {
@@ -67,7 +67,7 @@ public partial class App : Application
 sealed partial class PanelView
 {
     readonly TextBlock status = Label("Wake your mouse or keyboard, then check devices.");
-    readonly ComboBox provider = Choice("Connection", ["Automatic · all Logitech devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
+    readonly ComboBox provider = Choice("Connection", ["Automatic · all Logitech devices", "Logi Bolt", "Unifying", "Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=50, Maximum=1500, StepFrequency=25,Value=350 };
@@ -104,6 +104,34 @@ sealed partial class PanelView
             return device.Name;
         });
         if(!replies.SequenceEqual(candidates.Select(d=>d.Name)))throw new Exception("Device result order");
+        // Exercise the same provider as the app, without opening a device.
+        var mouse=new LogitechDevice{Path="test",Transport=TransportType.Bolt,DeviceIndex=1};
+        var keyboard=new LogitechDevice{Path="test",Transport=TransportType.Bolt,DeviceIndex=2};
+        var checking=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var written=new List<byte>();
+        bool available=true;
+        var fake=new DeviceScan(()=>[mouse]) {
+            Verify=async (d,ch,token)=>{
+                if(ch==null) {
+                    checking.TrySetResult();
+                    await Task.Delay(Timeout.Infinite,token);
+                }
+                written.Add(d.DeviceIndex);
+                return "Sent";
+            },
+            Probe=(d,known)=>Task.FromResult(available && known.SetEquals(new byte[]{1}) ? new[]{keyboard} : Array.Empty<LogitechDevice>())
+        };
+        var desk=new Logitech(fake,null);
+        var background=desk.Discover();
+        await checking.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await desk.Send(2).WaitAsync(TimeSpan.FromSeconds(3));
+        try { await background; throw new Exception("Switch did not preempt refresh"); }
+        catch(OperationCanceledException) { }
+        if(!desk.AllSent || !written.SequenceEqual(new byte[]{1,2}))throw new Exception("Newly awake keyboard missed");
+        available=false;
+        if(!(await desk.Send(3)).Contains("No response") || desk.AllSent)throw new Exception("Missing keyboard reported as sent");
+        if(Desktop.RequiresPause(0x2e0,0) || !Desktop.RequiresPause(0x7e,0) || !Desktop.RequiresPause(0x2b1,7))
+            throw new Exception("DPI or session handling");
         const string pairedMac="10:23:45:67:89:AB";
         var beacon=Convert.FromHexString("4c554e338205010203043f336fa5adc3");
         if(!MatchesBeacon(beacon,pairedMac) || MatchesBeacon(beacon,"10:23:45:67:89:AA") ||
@@ -189,6 +217,18 @@ sealed partial class PanelView
         if(!knock.IsOn || span.Value!=80 || delay.Value!=225 || edges["right"].SelectedIndex!=3 ||
             maps["1"].Enabled || !enabled.IsEnabled || copy.IsOn)throw new Exception("Layout import");
         var actualKeys=outputKeys;
+        outputKeys=["primary"];
+        KeepUnmatched();
+        RememberDisplays();
+        outputKeys=["primary","secondary"];
+        MatchDisplays();
+        if(!unmatched.ContainsKey("1") || maps["1"].Enabled)throw new Exception("Lost undocked layout");
+        ApplyUnmatched("1",1);
+        if(maps["1"].Edges["left"]!=1 || unmatched.Count!=0 || enabled.IsOn)throw new Exception("Restore imported display");
+        edges["top"].SelectedIndex=2;
+        if(!enabled.IsEnabled || clearLocal.Visibility!=Visibility.Visible)throw new Exception("Valid edge blocked");
+        ClearLocal();
+        if(edges["top"].SelectedIndex!=0 || edges["right"].SelectedIndex!=3)throw new Exception("Conflict clearing");
         outputKeys=["primary","secondary"];
         RememberDisplays();
         outputKeys=["secondary","primary"];
@@ -229,9 +269,7 @@ sealed partial class PanelView
             await Task.Delay(50);
             if(channels.Where((b,j)=>b.IsEnabled!=(j!=i)).Any()) throw new Exception();
         }
-        provider.SelectedIndex=3;
-        if(channels.Any(b=>b.IsEnabled)) throw new Exception();
-        if(SavedProvider(6)!=4 || SavedProvider(7)!=5 || SavedProvider(4)!=0 || SavedProvider(5)!=0)
+        if(SavedProvider(6)!=3 || SavedProvider(7)!=4 || SavedProvider(3)!=0 || SavedProvider(4)!=0 || SavedProvider(5)!=0)
             throw new Exception("Connection migration");
         provider.SelectedIndex=4;
         if(!IsLogitech || channels[home.SelectedIndex].IsEnabled || peer!=null)throw new Exception("Offline mode");
@@ -273,7 +311,7 @@ sealed partial class PanelView
         return new Prefs(Math.Clamp(cfg.MyChannel,1,3)-1,appearance,cfg.HoldDelayMs,new(),mode,
             ValidPeer(peerAddress)?peerAddress:"",Math.Clamp(cfg.TargetChannel,1,3)-1,cfg);
     }
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false,Dictionary<string,MonitorEdgeConfig>? Unmatched=null);
 
     static readonly DataTemplate choiceText=(DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>""");
@@ -304,6 +342,8 @@ sealed partial class PanelView
         switching.Children.Add(configure);
         body.Children.Add(switching);
         body.Children.Add(armHint);
+        clearLocal=ActionButton("Clear edges pointing here",ClearLocal);
+        body.Children.Add(clearLocal);
         AddSetup();
         Card("Easy-Switch","\uE8C8");
         body.Children.Add(home);
@@ -314,8 +354,8 @@ sealed partial class PanelView
         Card("Devices","\uE772");
         connectionOptions=Details("Connection · Automatic",provider);
         body.Children.Add(connectionOptions);
-        scan.Click+=async (_,_)=>await Run(()=>Backend().Discover());
-        provider.SelectionChanged+=(_,_)=>{ deviceRows.Children.Clear(); QueueRefresh(); };
+        scan.Click+=async (_,_)=>{keepResult=false;await Run(()=>Backend().Discover());};
+        provider.SelectionChanged+=(_,_)=>{ keepResult=false; deviceRows.Children.Clear(); QueueRefresh(); };
         body.Children.Add(scan);
         body.Children.Add(status);
         body.Children.Add(deviceRows);
@@ -369,6 +409,8 @@ sealed partial class PanelView
                 confirm.IsOn=p.Confirm;
                 hotkeys.IsOn=p.Shortcuts;
                 for(int i=0;i<3;i++)names[i].Text=p.Names?.ElementAtOrDefault(i)??"";
+                if(p.Unmatched!=null)unmatched=p.Unmatched;
+                if(p.Outputs is not {Count:>0})KeepUnmatched();
                 if(p.Outputs!=null) {
                     outputs=p.Outputs;
                     MatchDisplays();
@@ -392,14 +434,14 @@ sealed partial class PanelView
         Update();
     }
     // Persist the original IDs so older settings cannot change receiver filters.
-    static int ProviderId(int index)=>index>=4 ? index+2 : index;
-    static int SavedProvider(int value)=>value switch { 6=>4,7=>5,>=0 and <=3=>value,_=>0 };
-    bool IsLogitech=>provider.SelectedIndex is 0 or 1 or 2 or 4 or 5;
+    static int ProviderId(int index)=>index>=3 ? index+3 : index;
+    static int SavedProvider(int value)=>value switch { 6=>3,7=>4,>=0 and <=2=>value,_=>0 };
+    bool IsLogitech=>provider.SelectedIndex is >=0 and <=4;
     static bool NoSync=>Environment.GetEnvironmentVariable("LUNIFIER_NO_BTSYNC")=="1" || Environment.GetCommandLineArgs().Any(a=>a.ToLowerInvariant() is "--no-btsync" or "-nobtsync" or "/nobtsync") || File.Exists(Path.Combine(AppContext.BaseDirectory,"no-btsync"));
     IProvider Backend() => provider.SelectedIndex switch {
-        4=>new Logitech(scanDevices,TransportType.Bluetooth),5=>new Logitech(scanDevices,TransportType.Unifying,true),
+        3=>new Logitech(scanDevices,TransportType.Bluetooth),4=>new Logitech(scanDevices,TransportType.Unifying,true),
         1=>new Logitech(scanDevices,TransportType.Bolt),2=>new Logitech(scanDevices,TransportType.Unifying),
-        3=>new Huawei(),_=>new Logitech(scanDevices,null)
+        _=>new Logitech(scanDevices,null)
     };
     void Save() {
         if(loading)return;
@@ -409,7 +451,7 @@ sealed partial class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(temp,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn,unmatched)));
             File.Move(temp,path,true);
         } catch {status.Text="Couldn’t save your layout.";}
         finally {try {File.Delete(temp);} catch(IOException) {} catch(UnauthorizedAccessException) {}}
@@ -428,14 +470,16 @@ sealed partial class PanelView
         provider.IsEnabled=!busy;
         for(int i=0;i<3;i++) {
             bool here=i==home.SelectedIndex && IsLogitech;
-            channels[i].IsEnabled=!busy && !here && provider.SelectedIndex!=3;
+            channels[i].IsEnabled=!busy && !here;
         }
         var config=Snapshot();
         var active=monitors.Select(m=>config.GetMonitorConfig(m.Id)).Where(m=>m.Enabled)
             .SelectMany(m=>m.Edges.Values).Where(v=>v.HasValue).ToArray();
-        armHint.Text=active.Contains(config.MyChannel)?"Choose a channel other than this computer’s.":"Assign a channel to an edge to get started.";
-        enabled.IsEnabled=IsLogitech && active.Length>0 && !active.Contains(config.MyChannel);
-        armHint.Visibility=enabled.IsEnabled?Visibility.Collapsed:Visibility.Visible;
+        bool conflict=active.Contains(config.MyChannel);
+        armHint.Text=conflict?"Edges pointing here are inactive. Other assignments still work.":"Assign a channel to an edge to get started.";
+        enabled.IsEnabled=IsLogitech && active.Any(c=>c!=config.MyChannel);
+        clearLocal.Visibility=conflict ? Visibility.Visible : Visibility.Collapsed;
+        armHint.Visibility=enabled.IsEnabled && !conflict?Visibility.Collapsed:Visibility.Visible;
         setup.Visibility=IsLogitech && !protectSettings && useDisplay.IsOn && monitors.Count>0 &&
             !maps.Values.Any(m=>m.Edges.Values.Any(v=>v.HasValue))?Visibility.Visible:Visibility.Collapsed;
         if(firstTarget.SelectedIndex==home.SelectedIndex)firstTarget.SelectedIndex=home.SelectedIndex==0?1:0;
@@ -447,6 +491,9 @@ sealed partial class PanelView
         scan.IsEnabled=!busy;
         if(!enabled.IsOn || busy || prompt || Testing)return;
 
+        config.MonitorConfigs=maps.ToDictionary(pair=>pair.Key,pair=>new MonitorEdgeConfig {
+            Enabled=pair.Value.Enabled, Edges=pair.Value.Edges.ToDictionary(e=>e.Key,e=>e.Value==config.MyChannel ? null : e.Value)
+        });
         var current=new EdgeDetector(config);
         if(Backend() is Logitech logitech) {
             current.PrepareSwitch=()=>{ _=logitech.Prepare(); };
@@ -499,6 +546,7 @@ sealed partial class PanelView
     async Task SendSwitch(IProvider backend,int channel,string edge,double ratio) {
         if(!repeat.IsOn)enabled.IsOn=false;
         var link=peer;
+        keepResult=true;
         bool sharing=share;
         bool position=align.IsOn && edge!="manual";
         await Run(async ()=>{

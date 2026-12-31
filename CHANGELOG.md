@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0-rc.9] - Windows and Linux preview
+
+- Recheck receiver slots when switching and keep partial results visible. Skip sync when a switch is incomplete.
+- Preserve missing displays during settings import and ignore edges pointing back to this computer.
+- Keep switching active when moving the Windows app between screens with different scaling.
+- Check Linux profiles before enabling edges. Use the GNOME accent in Wayland previews with extension 16.
+- Test the packaged macOS build in both appearances. Mac downloads are still on hold.
+
 ## [2.2.3] - 2026-12-12
 
 - Linux: prefer the hidraw HIDAPI binding, retain the existing fallback, and report missing bindings and receiver interfaces (issue #1).

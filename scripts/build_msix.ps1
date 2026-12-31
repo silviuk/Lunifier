@@ -44,6 +44,16 @@ Write-Host "[2/4] Preparing AppxManifest.xml..." -ForegroundColor Yellow
 $manifestContent = Get-Content $ManifestPath -Raw
 if ($Preview3) {
     if ($isNoBtSync) { throw 'Use the preview installer for No Sync' }
+    $startup = @'
+      <Extensions xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5">
+        <uap5:Extension Category="windows.startupTask" Executable="Lunifier\Lunifier.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:StartupTask TaskId="LunifierLogin" Enabled="false" DisplayName="Lunifier"/>
+        </uap5:Extension>
+      </Extensions>
+    </Application>
+'@
+    $manifestContent = $manifestContent.Replace('    </Application>', $startup)
+    if ($manifestContent -notmatch 'TaskId="LunifierLogin"') { throw 'Missing packaged sign-in task' }
     if (!(Test-Path "$AppDir\Lunifier.exe")) { throw 'Missing WinUI executable' }
 }
 

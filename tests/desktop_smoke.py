@@ -194,9 +194,8 @@ with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEd
     w.link.set_active(False)
     assert not w.share and w.peer is None
     link.stop.assert_called_once()
-w.provider.set_selected(3)
-assert not any(row.get_activatable() for row in w.rows)
-for mode in (4,5,6):
+assert w.provider.get_model().get_n_items() == 6
+for mode in (3,4,5):
     w.provider.set_selected(mode)
     assert w.rows[0].get_activatable() and not w.rows[2].get_activatable()
     assert w.peer is None
@@ -219,6 +218,17 @@ with patch("lunifier.desk.ScreenEdgeDetector") as detector, patch.object(w.backe
                 GLib.MainContext.default().iteration(True)
             assert w.enabled.get_active() and w.parked == ("left", 0, 100)
         assert partial.call_count == 2
+        with patch.object(w.backend(), "discover", return_value="Mouse · Bolt · Ready"):
+            w.pages["desk"].activate()
+            w.refresh_devices()
+            while w.refreshing:
+                GLib.MainContext.default().iteration(True)
+            assert "Some devices" in w.info.get_title()
+        w.edges[2].set_selected(3)
+        assert w.clear_conflicts.get_visible() and w.enabled.get_sensitive()
+        assert "top" not in detector.call_args.kwargs["monitor_configs"]["0"]["edges"]
+        w.clear_local_edges()
+        assert w.edges[2].get_selected()==0 and w.edges[0].get_selected()==1
     w.enabled.set_active(False)
 import json
 from pathlib import Path
@@ -318,6 +328,7 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test","LUNIFIER_NO_BTSYNC":"0"})
         with patch.object(bridge, "send", wraps=send_config.__get__(bridge)):
             settle()
         payload = json.loads(bus.call.call_args.args[4].unpack()[0])
+        assert len(payload["accent"])==7 and payload["accent"].startswith("#")
         assert payload["span"] == 55 and payload["preview"][0]["sides"] == ["right"]
         desk.edges[1].set_selected(0)
         send_config(bridge, desk.capture_layout({}), preview=True)
@@ -372,13 +383,14 @@ with tempfile.TemporaryDirectory() as folder, patch("lunifier.desk.PATH",Path(fo
         original = old.read_bytes()
         first = Desk(app)
         assert first.home.get_selected()==1 and first.remote.get_selected()==2
-        assert first.provider.get_selected()==5 and first.theme.get_selected()==2
+        assert first.provider.get_selected()==4 and first.theme.get_selected()==2
         assert first.delay.get_value()==225 and first.span.get_value()==80
         assert first.edges[0].get_selected()==3 and not first.maps["1"]["enabled"]
         assert first.minimized.get_active() and first.level.get_selected()==1
         assert first.address.get_text()=="10:23:45:67:89:AB" and first.port.get_value()==8
         assert not any(row.get_active() for row in (first.enabled,first.resume,first.copy,first.link,first.listen))
         assert not first.share and not first.peer
+        assert "1" in first.unmatched
         first.home.set_selected(0)
         first.close_desk()
         first.destroy()
@@ -386,14 +398,31 @@ with tempfile.TemporaryDirectory() as folder, patch("lunifier.desk.PATH",Path(fo
         old.write_text('{"my_channel":3}')
         again = Desk(app)
         assert again.home.get_selected()==0 and again.edges[0].get_selected()==3
+        assert again.unmatched["1"]["edges"] == {"right":3}
+        from lunifier.monitors import MonitorInfo
+        with patch.object(again, "read_displays",return_value=[again.monitors[0],MonitorInfo("1",left=1920,right=3840)]):
+            again.refresh_outputs()
+            again.display.set_selected(1)
+            assert not again.maps["1"]["enabled"] and not again.maps["1"]["edges"]
+            again.apply_unmatched("1")
+            assert again.maps["1"]["edges"] == {"right":3} and not again.enabled.get_active()
+            assert not again.unmatched
         again.close_desk()
         again.destroy()
         current.unlink()
     old.write_text('{"my_channel":3,"trigger_edge":"bottom","target_channel":1,"connection_support":"bluetooth"}')
     single = Desk(app)
-    assert single.provider.get_selected()==4 and single.edges[3].get_selected()==1
+    assert single.provider.get_selected()==3 and single.edges[3].get_selected()==1
     single.close_desk()
     single.destroy()
+    for field in ("monitor_configs", "outputs", "unmatched"):
+        invalid = json.dumps({"This computer": 2, field:"bad", "resume":True, "Right":2})
+        current.write_text(invalid)
+        broken = Desk(app)
+        assert broken.protect_settings and not broken.enabled.get_active()
+        broken.close_desk()
+        broken.destroy()
+        assert current.read_text()==invalid
     current.write_text("{bad")
     damaged = Desk(app)
     damaged.home.set_selected(1)

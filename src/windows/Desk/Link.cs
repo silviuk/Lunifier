@@ -59,7 +59,7 @@ sealed partial class PanelView {
     readonly DispatcherTimer refreshTimer=new();
     Func<bool> foreground=()=>false;
     int refreshGeneration;
-    bool refreshing;
+    bool refreshing, keepResult;
     void QueueRefresh(){
         if(closed || Testing || desktop==null)return;
         refreshGeneration++;
@@ -77,7 +77,7 @@ sealed partial class PanelView {
             if(generation!=refreshGeneration || closed || busy || prompt || activeTab!=0 || !foreground())return;
             var previous=status.Text;
             ShowResults(results);
-            if(previous.StartsWith("Imported") || previous.StartsWith("Couldn’t") || protectSettings)status.Text=previous;
+            if(keepResult || previous.StartsWith("Imported") || previous.StartsWith("Couldn’t") || protectSettings)status.Text=previous;
         }catch(Exception ex){AppLogger.LogDebug("Devices",ex.Message);}
         finally{refreshing=false;}
     }

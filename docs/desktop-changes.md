@@ -1,4 +1,14 @@
-# Desktop changes after RC7
+# Desktop changes in RC8 and RC9
+
+## What changed in RC9
+
+If your keyboard wakes up just as you switch, Lunifier checks the remaining slots on the same receiver. If only some devices respond, the warning stays visible and Lunifier skips Bluetooth sync for that switch. A Mac keeps trying the other devices when one fails. It supports one matching USB receiver at a time.
+
+Moving the Windows app between screens with different scaling no longer pauses switching. A real display change still pauses it. On GNOME, update the Shell extension to version 16 to see your accent color on the screen edges.
+
+When importing a 2.x layout on Windows or Linux, you can reconnect a missing display later. Select an empty display under **Screen edges**, apply the saved layout and review it before turning switching on. Edges that point back to this computer stay inactive. You can clear them without losing your other assignments.
+
+## Getting started
 
 Set **This computer** on the dashboard. Under **Screen edges**, pick another channel beside the display preview. Turn on **Edge switching** from the dashboard or tray. Switching works offline. A channel name belongs to one installation and labels the dashboard, tray and destination menus. A numbered receiver badge identifies a device on a receiver, independently of its Easy-Switch channel.
 

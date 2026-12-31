@@ -26,7 +26,9 @@ $settings = "$env:LOCALAPPDATA\Lunifier3\desk.json"
 New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
 Set-Content $settings '{"Home":0,"Theme":1,"Delay":350,"Edges":{},"Provider":0}'
 $hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+Install-Previous '3.0.0-rc.8' $dest '5f6c0143738e7e57e50a3c27c49af3322a632843972bc9499affcfb36fb75078'
+if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC8 baseline missing' }
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.9.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'Side by side installation failed' }
 $login = Get-ItemProperty $run
 if ($login.Lunifier3Preview -or !(Test-Path $shortcut) -or $login.Lunifier3 -ne "`"$dest\Lunifier.exe`"") { throw 'Login migration failed' }
@@ -56,10 +58,10 @@ function Invoke-InstalledDesk {
 $existing = Invoke-InstalledDesk
 if ($existing.Theme -ne 1 -or $existing.Home -ne 0) { throw 'Existing settings lost' }
 # A second setup must leave 2.x and its login shortcut untouched.
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.9.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path $shortcut) -or
     (Get-ItemProperty $run).Lunifier3 -ne $login.Lunifier3 -or
-    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'Reinstallation failed' }
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.9*') { throw 'Reinstallation failed' }
 Move-Item -LiteralPath $settings -Destination "$settings.before"
 $first = Invoke-InstalledDesk
 if ($first.Home -ne 1 -or $first.Theme -ne 2 -or $first.Provider -ne 7 -or $first.Remote -ne 2 -or
@@ -86,8 +88,10 @@ if ($p.ExitCode -or !(Test-Path $shortcut) -or (Get-ItemProperty $run).Lunifier3
 $dest = $legacyDir
 Install-Previous '3.0.0-rc.7' $dest '066a6ee8775ac54ad640f612af742ff46108e1a3483d87e8bb5afa322fada596'
 $hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+Install-Previous '3.0.0-rc.8' $dest '5f6c0143738e7e57e50a3c27c49af3322a632843972bc9499affcfb36fb75078'
+if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC8 baseline missing' }
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.9.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or (Get-FileHash $settings).Hash -ne $hash -or
     (Get-ItemProperty $run).Lunifier3 -notlike "*$dest\Lunifier.exe*" -or
-    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC7 upgrade failed' }
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.9*') { throw 'RC7 upgrade failed' }
 Write-Host '2.x coexistence, login, independent uninstall, profile migration and RC7 upgrade passed'

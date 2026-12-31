@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   apple:
-    if: contains(github.event.head_commit.message, '[apple only]')
+    if: "!contains(github.event.head_commit.message, '[windows only]') && !contains(github.event.head_commit.message, '[linux only]')"
     runs-on: macos-26
     defaults:
       run:
@@ -40,20 +40,24 @@ jobs:
             done
           done
           iconutil -c icns Lunifier.iconset -o "$app/Contents/Resources/Lunifier.icns"
-          codesign --force --sign - "$app"
+          plutil -replace CFBundleIconFile -string Lunifier.icns "$app/Contents/Info.plist"
+          codesign --force --options runtime --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          ditto -c -k --keepParent "$app" Lunifier-3.0.0-rc.8-macOS-universal.zip
+          ditto -c -k --keepParent "$app" Lunifier-3.0.0-rc.9-macOS-universal.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-universal
           path: src/apple/*.zip
-      - name: Check macOS launch in both appearances
+      - name: Check the packaged Release app in both appearances
         run: |
+          ditto -x -k Lunifier-3.0.0-rc.9-macOS-universal.zip installed
+          codesign --verify --deep --strict installed/LunifierMac.app
+          test "$(plutil -extract CFBundleIconFile raw installed/LunifierMac.app/Contents/Info.plist)" = Lunifier.icns
           for theme in Aqua DarkAqua; do
             mkdir -p "screens/$theme"
             mode=1
             if [[ "$theme" == DarkAqua ]]; then mode=2; fi
-            LUNIFIER_UI_CHECK="$PWD/screens/$theme" out/Build/Products/Debug/LunifierMac.app/Contents/MacOS/LunifierMac -appearance "$mode" &
+            LUNIFIER_UI_CHECK="$PWD/screens/$theme" installed/LunifierMac.app/Contents/MacOS/LunifierMac -appearance "$mode" &
             pid=$!
             for i in {1..30}; do
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
@@ -103,7 +107,7 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.8
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.9
           ./tests/upgrade-windows.ps1
           $dest = "$env:RUNNER_TEMP\stable"
           # A private SDK with a valid host but no .NET 10 runtime must not shadow setup's runtime.
@@ -117,14 +121,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-rc.8.exe
+          path: dist/Lunifier-Setup-3.0.0-rc.9.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.22.0 -SourceAppDir "$PWD/preview" -OutputName RC8.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.23.0 -SourceAppDir "$PWD/preview" -OutputName RC9.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/RC8.msix
+          path: dist/RC9.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

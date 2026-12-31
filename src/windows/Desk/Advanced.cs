@@ -43,6 +43,44 @@ sealed partial class PanelView {
         return $"{m.Output}:{m.Left}:{m.Top}:{m.Width}:{m.Height}";
     }
     string[] outputKeys=[];
+    Button clearLocal=null!;
+    readonly StackPanel pendingDisplays=new(){Spacing=6};
+    Dictionary<string,MonitorEdgeConfig> unmatched=new();
+    void ClearLocal() {
+        foreach(var screen in monitors) {
+            if(!maps.TryGetValue(screen.Id,out var map) || !map.Enabled)continue;
+            foreach(string side in edges.Keys)
+                if(map.Edges.GetValueOrDefault(side)==home.SelectedIndex+1)map.Edges[side]=null;
+        }
+        DrawLayout();
+        Update();
+    }
+    void KeepUnmatched() {
+        foreach(var (id,layout) in maps)
+            if(int.TryParse(id,out int index) && index>=outputKeys.Length && layout.Edges.Values.Any(c=>c.HasValue))
+                unmatched.TryAdd(id,layout);
+    }
+    void ApplyUnmatched(string key,int index) {
+        if(index<0 || index>=outputKeys.Length || !unmatched.TryGetValue(key,out var layout) ||
+           (maps.TryGetValue(index.ToString(),out var current) && current.Edges.Values.Any(c=>c.HasValue)))return;
+        enabled.IsOn=false;
+        resume.IsOn=false;
+        maps[index.ToString()]=layout;
+        unmatched.Remove(key);
+        DrawLayout();
+        Update();
+    }
+    void ShowUnmatched() {
+        pendingDisplays.Children.Clear();
+        if(maps[selected.ToString()].Edges.Values.Any(c=>c.HasValue))return;
+        foreach(var (id,layout) in unmatched) {
+            if(!int.TryParse(id,out var n) || layout?.Edges==null)continue;
+            var summary=string.Join(", ",layout.Edges.Where(e=>e.Value.HasValue).Select(e=>$"{e.Key} → {e.Value}"));
+            var button=ActionButton($"Use imported display {n+1} layout here",()=>ApplyUnmatched(id,selected));
+            ToolTipService.SetToolTip(button,summary);
+            pendingDisplays.Children.Add(button);
+        }
+    }
     Dictionary<string,MonitorEdgeConfig> outputs=new();
     Dictionary<string,MonitorEdgeConfig> RememberDisplays(){
         for(int i=0;i<outputKeys.Length;i++)
@@ -102,6 +140,7 @@ sealed partial class PanelView {
         maps[selected.ToString()]=new MonitorEdgeConfig{Enabled=useDisplay.IsOn,
             Edges=edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex>0?(int?)v.Value.SelectedIndex:null)};
         foreach(var c in edges.Values)c.IsEnabled=useDisplay.IsOn;
+        ShowUnmatched();
     }
     AppConfig Snapshot() => new AppConfig {
         HostName=host.Text,MyChannel=home.SelectedIndex+1,TriggerEdge="",HoldDelayMs=(int)delay.Value,
@@ -143,7 +182,7 @@ sealed partial class PanelView {
         try {
             var cfg=ReadLegacy(legacyPath,out _);
             enabled.IsOn=false; linkToggle.IsOn=false; resume.IsOn=false;
-            outputs.Clear(); Restore(cfg,true); Update();
+            outputs.Clear(); unmatched.Clear(); Restore(cfg,true); KeepUnmatched(); Update();
             status.Text="Imported 2.x layout and timing. Review each display before enabling edges.";
         } catch {status.Text="Couldn’t load the 2.x settings."; }
     }
@@ -154,6 +193,7 @@ sealed partial class PanelView {
         port.SelectedIndex=4;
         body.Children.Add(display);
         body.Children.Add(useDisplay);
+        body.Children.Add(pendingDisplays);
     }
     void Listen() {
         display.SelectionChanged+=(_,_)=>{if(!loading){DrawLayout();Update();}};
@@ -175,28 +215,66 @@ sealed partial class PanelView {
             logs.Text=text.Length>24000?text[..24000]:text;
         });
     }
+    [DllImport("kernel32.dll")]
+    static extern int GetCurrentPackageFullName(ref uint length, IntPtr name);
+
+    async Task BindLogin(ToggleSwitch login) {
+        if(Testing)return;
+        uint length=0;
+        // The unpackaged installer uses Run. The Store replaces its install path on update.
+        if(GetCurrentPackageFullName(ref length,IntPtr.Zero)==15700) {
+            try {
+                using var key=Registry.CurrentUser.OpenSubKey(startupKey);
+                login.IsOn=key?.GetValue(startupName)!=null;
+            } catch { login.IsEnabled=false;return; }
+            bool changing=false;
+            login.Toggled+=(_,_)=>{
+                if(changing)return;
+                try {
+                    using var key=Registry.CurrentUser.CreateSubKey(startupKey);
+                    if(login.IsOn)key.SetValue(startupName,"\""+Environment.ProcessPath+"\"");
+                    else key.DeleteValue(startupName,false);
+                } catch {
+                    changing=true;
+                    login.IsOn=!login.IsOn;
+                    changing=false;
+                    status.Text="Windows blocked the startup change.";
+                }
+            };
+            return;
+        }
+        login.IsEnabled=false;
+        try {
+            var task=await Windows.ApplicationModel.StartupTask.GetAsync("LunifierLogin");
+            void PaintLogin() {
+                login.IsEnabled=false;
+                login.IsOn=task.State is Windows.ApplicationModel.StartupTaskState.Enabled or Windows.ApplicationModel.StartupTaskState.EnabledByPolicy;
+                login.IsEnabled=task.State is Windows.ApplicationModel.StartupTaskState.Enabled or Windows.ApplicationModel.StartupTaskState.Disabled;
+                login.Header=login.IsEnabled?"Launch at sign-in":"Launch at sign-in · Managed in Windows Settings";
+            }
+            PaintLogin();
+            login.Toggled+=async (_,_)=>{
+                if(!login.IsEnabled)return;
+                login.IsEnabled=false;
+                try {
+                    if(login.IsOn)await task.RequestEnableAsync();
+                    else task.Disable();
+                } catch { status.Text="Check Startup in Windows Settings."; }
+                finally { PaintLogin(); }
+            };
+        } catch { login.Header="Launch at sign-in unavailable"; }
+    }
     void Diagnostics() {
         Card("Startup","\uE7E8");
         var login=new ToggleSwitch{Header="Launch at sign-in"};
-        if(!Testing) {
-            using var key=Registry.CurrentUser.OpenSubKey(startupKey);
-            login.IsOn=key?.GetValue(startupName)!=null;
-        }
-        login.Toggled+=(_,_)=>{
-            if(Testing)return;
-            try {
-                using var key=Registry.CurrentUser.CreateSubKey(startupKey);
-                if(login.IsOn)key.SetValue(startupName,"\""+Environment.ProcessPath+"\"");
-                else key.DeleteValue(startupName,false);
-            } catch {status.Text="Windows blocked the startup change.";}
-        };
+        _=BindLogin(login);
         body.Children.Add(login);
         body.Children.Add(minimized);
         body.Children.Add(resume);
         body.Children.Add(ActionButton("Import 2.x layout and timing",Import));
         var about=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,14,0,4)};
         about.Children.Add(new Image{Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///icon.png")),Width=54,Height=54});
-        var version=Title("Lunifier 3.0 RC8",19);
+        var version=Title("Lunifier 3.0 RC9",19);
         version.HorizontalAlignment=HorizontalAlignment.Center;
         about.Children.Add(version);
         about.Children.Add(Label("Silviu Vlasceanu · MIT License"));

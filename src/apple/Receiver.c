@@ -10,44 +10,57 @@ static int property(IOHIDDeviceRef d, CFStringRef key) {
     return number;
 }
 
-typedef struct { uint8_t slot, feature; } Answer;
+// Query six slots within one time budget. Only a matching live CHANGE_HOST
+// response authorizes the command on this same open handle.
+typedef struct {
+    bool direct;
+    unsigned requested, answered;
+    uint8_t features[6];
+} Answers;
 static void received(void *context, IOReturn code, void *sender, IOHIDReportType type,
                      uint32_t reportID, uint8_t *bytes, CFIndex count) {
-    Answer *a = context;
+    Answers *a = context;
     if (code || type!=kIOHIDReportTypeInput || reportID!=17 || count!=20 ||
-        bytes[0]!=17 || bytes[1]!=a->slot || bytes[2] || bytes[3]!=13 ||
-        !bytes[4] || bytes[4]==255) return;
-    a->feature=bytes[4];
+        bytes[0]!=17 || bytes[2] || bytes[3]!=13 || !bytes[4] || bytes[4]==255) return;
+    if (a->direct ? bytes[1]!=255 : (bytes[1]<1 || bytes[1]>6)) return;
+    int index=a->direct ? 0 : bytes[1]-1;
+    unsigned bit=1u<<index;
+    if (!(a->requested & bit) || (a->answered & bit)) return;
+    a->features[index]=bytes[4];
+    a->answered |= bit;
 }
 
 static int useDevice(IOHIDDeviceRef target, int channel, int selected, bool direct) {
     if (IOHIDDeviceOpen(target,0)!=kIOReturnSuccess) return -1;
     uint8_t input[128]={0};
-    Answer answer={0};
+    Answers answers={.direct=direct};
     CFRunLoopRef loop=CFRunLoopGetCurrent();
     IOHIDDeviceScheduleWithRunLoop(target,loop,kCFRunLoopDefaultMode);
-    IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,received,&answer);
-    int result=0;
-    for (int index=1;index<=(direct ? 1 : 6);index++) {
-        uint8_t slot=direct ? 255 : (uint8_t)index;
-        if(!direct && selected && selected!=slot) continue;
-        answer=(Answer){slot,0};
-        uint8_t query[20]={17,slot,0,13,24,20};
-        if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20)) {result=-3;break;}
-        CFAbsoluteTime end=CFAbsoluteTimeGetCurrent()+0.25;
-        while(!answer.feature && CFAbsoluteTimeGetCurrent()<end)
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,true);
-        if(!answer.feature) continue;
-        if(channel) {
-            uint8_t command[20]={17,slot,answer.feature,29,(uint8_t)(channel-1)};
-            if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,command,20)) {result=-3;break;}
+    IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,received,&answers);
+    bool failed=false;
+    unsigned sent=0;
+    for (int i=0;i<(direct ? 1 : 6);i++) {
+        if(!direct && selected && selected!=i+1) continue;
+        uint8_t query[20]={17,direct ? 255 : (uint8_t)(i+1),0,13,24,20};
+        if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20)) failed=true;
+        else answers.requested |= 1u<<i;
+    }
+    CFAbsoluteTime end=CFAbsoluteTimeGetCurrent()+0.25;
+    while(sent!=answers.requested && CFAbsoluteTimeGetCurrent()<end) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,true);
+        for(int i=0;i<6;i++) {
+            unsigned bit=1u<<i;
+            if(!(answers.answered & bit) || (sent & bit)) continue;
+            sent |= bit;
+            if(!channel)continue;
+            uint8_t command[20]={17,direct ? 255 : (uint8_t)(i+1),answers.features[i],29,(uint8_t)(channel-1)};
+            if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,command,20))failed=true;
         }
-        result |= 1 << (index-1);
     }
     IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,NULL,NULL);
     IOHIDDeviceUnscheduleFromRunLoop(target,loop,kCFRunLoopDefaultMode);
     IOHIDDeviceClose(target,0);
-    return result;
+    return failed ? -3 : (int)sent;
 }
 
 // A direct peripheral must expose the same Logitech control collection used on Linux.
@@ -63,6 +76,38 @@ static bool directDevice(IOHIDDeviceRef device, int pid) {
 static int combineResults(int paired, int slots) {
     if(paired<0 || slots<0) return -3;
     return paired + __builtin_popcount((unsigned)slots);
+}
+
+typedef int (*SendDevice)(IOHIDDeviceRef,int,int,bool);
+static int dispatchDevices(int channel, int family, int selected, IOHIDDeviceRef *paired, int pairedCount,
+                           IOHIDDeviceRef target, SendDevice send, DeviceReport report, void *context) {
+    int result=0;
+    bool partial=false;
+    for(int i=0;i<pairedCount;i++) {
+        int value=send(paired[i],channel,0,true);
+        if(value<0 || (channel && !value))partial=true;
+        if(value<=0)continue;
+        result+=value;
+        if(report) {
+            char name[256]={0};
+            CFTypeRef product=IOHIDDeviceGetProperty(paired[i],CFSTR(kIOHIDProductKey));
+            if(product && CFGetTypeID(product)==CFStringGetTypeID() &&
+               !CFStringGetCString((CFStringRef)product,name,sizeof name,kCFStringEncodingUTF8)) name[0]=0;
+            report(context,name[0]?name:"Logitech device","Bluetooth",0,value);
+        }
+    }
+    if(target) {
+        int slots=send(target,channel,family==4 ? 0 : selected,false);
+        if(slots<0 || (channel && !slots && result))partial=true;
+        if(report && slots>0) {
+            int pid=property(target,CFSTR(kIOHIDProductIDKey));
+            const char *type=(pid==0xc548 || pid==0xc547)?"Bolt":"Unifying";
+            for(int i=1;i<=6;i++)
+                if(slots & (1<<(i-1)))report(context,"Receiver",type,i,slots);
+        }
+        result=family==4 ? combineResults(result,slots) : slots;
+    }
+    return partial ? -3 : result;
 }
 
 int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, DeviceReport report, void *context) {
@@ -99,30 +144,7 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
         if(target) { result=-2; goto done; }
         target=device;
     }
-    result=0;
-    if (family==3 || family==4) {
-        for(int i=0;i<pairedCount;i++) {
-            int value=useDevice(paired[i],channel,0,true);
-            char name[256]={0};
-            CFTypeRef product=IOHIDDeviceGetProperty(paired[i],CFSTR(kIOHIDProductKey));
-            if(product && CFGetTypeID(product)==CFStringGetTypeID() &&
-               !CFStringGetCString((CFStringRef)product,name,sizeof name,kCFStringEncodingUTF8)) name[0]=0;
-            report(context,name[0]?name:"Logitech device","Bluetooth",0,value);
-            if(value<0 || (channel && !value)) { result=-3; break; }
-            result+=value;
-        }
-    }
-    if(target && result>=0) {
-        if(family==4) selected=0;
-        int slots=useDevice(target,channel,selected,false);
-        int pid=property(target,CFSTR(kIOHIDProductIDKey));
-        const char *type=(pid==0xc548 || pid==0xc547)?"Bolt":"Unifying";
-        for(int i=1;i<=6;i++)
-            if((slots>0 && (slots & (1<<(i-1)))) || selected==i)
-                report(context,"Receiver",type,i,slots);
-        if(family!=4) result=slots;
-        else result=combineResults(result,slots);
-    }
+    result=dispatchDevices(channel,family,selected,paired,pairedCount,target,useDevice,report,context);
 done:
     if(devices) CFRelease(devices);
     CFRelease(manager);

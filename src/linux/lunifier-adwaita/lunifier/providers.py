@@ -1,4 +1,5 @@
 """Opt-in desktop providers. No network discovery or guessed feature writes."""
+from copy import copy
 import fcntl
 import os
 import select
@@ -29,12 +30,16 @@ class Huawei:
         raise ValueError("Huawei control is disabled.")
 
 
-def verify(fd, device):
+def matches_receiver(fd, device):
     # HIDIOCGRAWINFO returns the bus, vendor and product on this open handle.
     _, vendor, product = struct.unpack("=IHH", fcntl.ioctl(fd, 0x80084803, bytes(8)))
     expected = {TransportType.BOLT: PIDS_BOLT, TransportType.UNIFYING: PIDS_UNIFYING,
                 TransportType.LIGHTSPEED: PIDS_LIGHTSPEED}.get(device.transport, {device.pid})
-    if vendor != LOGITECH_VID or product not in expected:
+    return vendor == LOGITECH_VID and product in expected
+
+
+def verify(fd, device):
+    if not matches_receiver(fd, device):
         return False
     query = bytes((0x11, device.device_index, 0, 0x0d, 0x18, 0x14)) + bytes(14)
     if os.write(fd, query) != len(query):
@@ -49,11 +54,46 @@ def verify(fd, device):
     return False
 
 
+def awake_slots(receiver, known):
+    """Probe only absent slots, with one shared deadline and no channel writes."""
+    missing = set(range(1, 7)) - known
+    if not missing:
+        return []
+    found = []
+    fd = os.open(receiver.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not matches_receiver(fd, receiver):
+            raise OSError("Receiver changed")
+        for slot in sorted(missing):
+            query = bytes((0x11, slot, 0, 0x0e, 0x18, 0x14)) + bytes(14)
+            if os.write(fd, query) != 20:
+                raise OSError("Incomplete slot query")
+        deadline = time.monotonic() + 0.12
+        while missing and (left := deadline-time.monotonic()) > 0 and select.select([fd], [], [], left)[0]:
+            reply = os.read(fd, 64)
+            if not reply:
+                raise OSError("Receiver disconnected")
+            if (len(reply) != 20 or reply[0] != 17 or reply[1] not in missing
+                    or reply[2:4] != bytes((0, 14)) or not 0 < reply[4] < 255):
+                continue
+            slot = reply[1]
+            missing.remove(slot)
+            dev = copy(receiver)
+            dev.name, dev.device_index = "Logitech device", slot
+            dev.change_host_feature_index = reply[4]
+            dev.is_active = dev._change_host_feature_resolved = True
+            found.append(dev)
+        return found
+    finally:
+        os.close(fd)
+
+
 class Logitech:
     def __init__(self, engine, transport=None):
         self.all_sent = False
         self.engine, self.transport = engine, transport
         self._lock = threading.Lock()
+        self._seen = {}
         self._prepared = None
 
     @staticmethod
@@ -71,7 +111,19 @@ class Logitech:
             self._prepared = time.monotonic(), self.engine._executor.submit(self._scan)
 
     def _scan(self):
-        return self.topology(), self.devices()
+        topology = self.topology()
+        devices = self.devices()
+        self._remember(devices)
+        return topology, devices
+
+    def _remember(self, devices):
+        now = time.monotonic()
+        with self._lock:
+            self._seen = {k:t for k,t in self._seen.items() if now-t < 30}
+            for d in devices:
+                if d.is_receiver and self.ready(d):
+                    self._seen[d.path, d.pid, d.device_index] = now
+            return set(self._seen)
 
     def _targets(self):
         with self._lock:
@@ -105,27 +157,51 @@ class Logitech:
         return f"{d.name} · {d.transport.value} · {slot}{status}"
 
     def discover(self):
-        with self._lock:
-            self._prepared = None
+        devices = self.devices()
+        self._remember(devices)
         return "\n".join(self.describe(d, "Ready" if self.ready(d) else "Feature unverified")
-                         for d in self.devices()) or "No devices found. Check pairing or reconnect your receiver."
+                         for d in devices) or "No devices found. Check pairing or reconnect your receiver."
 
     def send(self, channel):
         validate_channel(channel)
         self.all_sent = False
-        devices = self._targets()
+        devices = list(self._targets())
         # Keep receiver slots serial while allowing independent endpoints to overlap.
         groups = {}
         for i, d in enumerate(devices):
             groups.setdefault(d.path, []).append((i,d))
+        expected = self._remember(devices)
         statuses = [None] * len(devices)
+        extra = {}
         def dispatch(group):
             for i, d in group:
                 statuses[i] = self._send_one(d, channel)
+            receiver = group[0][1]
+            if not receiver.is_receiver or not any(self.ready(d) for _,d in group):
+                return
+            known = {d.device_index for _,d in group}
+            results = []
+            try:
+                for d in awake_slots(receiver, known):
+                    known.add(d.device_index)
+                    results.append((d, self._send_one(d, channel)))
+            except OSError:
+                results.append((receiver, "Could not check remaining slots"))
+            for path,pid,slot in expected:
+                if (path,pid) == (receiver.path,receiver.pid) and slot not in known:
+                    absent = copy(receiver)
+                    absent.name, absent.device_index = "Logitech device", slot
+                    results.append((absent, "No response"))
+            extra[receiver.path] = results
         if len(groups) > 1:
             list(self.engine._executor.map(dispatch, groups.values()))
         elif groups:
             dispatch(next(iter(groups.values())))
+        for path in groups:
+            for d, status in extra.get(path, []):
+                devices.append(d)
+                statuses.append(status)
+        self._remember([d for d,s in zip(devices,statuses) if s == "Sent"])
         self.all_sent = bool(devices) and all(s == "Sent" for s in statuses)
         return "\n".join(self.describe(d,s) for d,s in zip(devices,statuses)) or "No matching devices."
 
@@ -170,5 +246,5 @@ class Solaar(Logitech):
 def providers():
     engine = HIDPPMaster()
     return [Logitech(engine), Logitech(engine, TransportType.BOLT),
-            Logitech(engine, TransportType.UNIFYING), Huawei(),
+            Logitech(engine, TransportType.UNIFYING),
             Logitech(engine, TransportType.BLUETOOTH), Logitech(engine, "usb"), Solaar(engine)]

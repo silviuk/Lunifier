@@ -20,7 +20,7 @@ def test_packets(channel):
         opened.assert_not_called()
         dev._change_host_feature_resolved = True
         dev.change_host_feature_index = 8
-        with patch("lunifier.providers.verify",return_value=True):
+        with patch("lunifier.providers.verify",return_value=True), patch("lunifier.providers.awake_slots",return_value=[]):
             provider.send(channel)
         write.assert_called_once_with(99, bytes([17,2,8,16,channel-1]) + bytes(15))
         dev.vid = 0x12d1
@@ -53,7 +53,7 @@ def test_prepare_joins_inflight_scan_and_verifies_before_switch():
         return [dev]
     engine.scan_devices.side_effect = scan
     with ThreadPoolExecutor(2) as pool, patch.object(Logitech,"topology",return_value=()), \
-            patch("lunifier.providers.verify",return_value=False) as verify_live, \
+            patch("lunifier.providers.awake_slots",return_value=[]), patch("lunifier.providers.verify",return_value=False) as verify_live, \
             patch.object(os,"open",return_value=99), patch.object(os,"close"), patch.object(os,"write") as write:
         engine._executor = pool
         provider = Logitech(engine)
@@ -99,7 +99,7 @@ def test_independent_paths_overlap_but_shared_slots_stay_serial():
             assert "A" in completed
         completed.append(d.name)
         return "Unavailable" if d.name=="B" else "Sent"
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(2) as pool, patch("lunifier.providers.awake_slots",return_value=[]):
         engine._executor = pool
         provider = Logitech(engine)
         provider._send_one = send
@@ -122,3 +122,39 @@ def test_verify_identity_and_live_feature():
         assert not verify(99, dev)
         read.side_effect = [bytes([17, 2, 0, 13, 8]) + bytes(15)]
         assert verify(99, dev)
+
+
+def test_wake_after_preparation_and_missing_slot():
+    engine = Mock()
+    first = ready_device("Mouse", b"/dev/hidraw7", 1)
+    second = ready_device("Keyboard", first.path, 2)
+    engine.scan_devices.return_value = [first]
+    backend = Logitech(engine)
+    backend._send_one = Mock(return_value="Sent")
+    with ThreadPoolExecutor(2) as pool, patch.object(Logitech,"topology",return_value=()), \
+            patch("lunifier.providers.awake_slots",side_effect=[[second],[],OSError(),[second]]):
+        engine._executor = pool
+        backend.prepare()
+        assert "Keyboard" in backend.send(2)
+        assert backend.all_sent
+        assert [x.args[0].device_index for x in backend._send_one.call_args_list] == [1,2]
+        assert "No response" in backend.send(3) and not backend.all_sent
+        assert "Could not check" in backend.send(2) and not backend.all_sent
+        backend._send_one.side_effect = ["No response","Sent"]
+        assert "Keyboard" in backend.send(2) and not backend.all_sent
+
+
+def test_only_verified_new_slots_are_added():
+    from lunifier.providers import awake_slots
+    first = ready_device("Mouse",b"/dev/hidraw7",1)
+    def reply(slot, feature, code=14):
+        return bytes([17,slot,0,code,feature])+bytes(15)
+    with patch.object(os,"open",return_value=99), patch.object(os,"close"), \
+            patch("lunifier.providers.matches_receiver",return_value=True), \
+            patch.object(os,"write",return_value=20) as write, \
+            patch("select.select",return_value=([99],[],[])), \
+            patch.object(os,"read",side_effect=[reply(1,8),reply(2,255),reply(2,9,13),reply(2,7)]):
+        result = awake_slots(first,{1,3,4,5,6})
+        assert [(d.device_index,d.change_host_feature_index) for d in result]==[(2,7)]
+        write.assert_called_once_with(99,bytes([17,2,0,14,24,20])+bytes(14))
+        assert first.device_index==1 and first.change_host_feature_index==8

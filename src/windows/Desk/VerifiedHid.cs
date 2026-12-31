@@ -8,9 +8,54 @@ public partial class HidppEngine
         length == 20 && reply.Length >= length && reply[0] == 0x11 &&
         reply[1] == slot && reply[2] == 0 && reply[3] == 0x0d && reply[4] is > 0 and < 0xff;
 
+    // A receiver can gain an awake keyboard without any Windows device-change event.
+    // Probe absent slots together, after sending to the already verified devices.
+    internal static async Task<LogitechDevice[]> AwakeSlots(LogitechDevice receiver,HashSet<byte> known) {
+        if(!receiver.IsReceiver || known.Count==6)return [];
+        using var handle=CreateFile(receiver.Path,GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE,
+            IntPtr.Zero,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,IntPtr.Zero);
+        if(handle.IsInvalid || !ValidEndpoint(handle,receiver))throw new IOException("Receiver changed during switch.");
+        await using var port=new FileStream(handle,FileAccess.ReadWrite,1,true);
+        using var deadline=new CancellationTokenSource(120);
+        var found=new List<LogitechDevice>();
+        var report=new byte[20];
+        bool queried=false;
+        try {
+            for(byte slot=1;slot<=6;slot++) {
+                if(known.Contains(slot))continue;
+                report[0]=17;report[1]=slot;report[3]=14;report[4]=24;report[5]=20;
+                await port.WriteAsync(report,deadline.Token);
+            }
+            queried=true;
+            while(known.Count<6) {
+                int n=await port.ReadAsync(report,deadline.Token);
+                if(n==0)throw new IOException("Receiver disconnected.");
+                byte slot=report[1];
+                if(n!=20 || report[0]!=17 || slot is <1 or >6 || report[2]!=0 || report[3]!=14 ||
+                   report[4] is 0 or 255 || !known.Add(slot))continue;
+                found.Add(new LogitechDevice{Name="Logitech device",Transport=receiver.Transport,
+                    DeviceIndex=slot,Path=receiver.Path,Pid=receiver.Pid,FeatureResolved=true});
+            }
+        } catch(OperationCanceledException) when(deadline.IsCancellationRequested) {
+            if(!queried)throw new IOException("Slot check timed out.");
+        }
+        return found.ToArray();
+    }
+
+    static bool ValidEndpoint(Microsoft.Win32.SafeHandles.SafeFileHandle handle,LogitechDevice device) {
+        var attrs=new HIDD_ATTRIBUTES { Size=Marshal.SizeOf<HIDD_ATTRIBUTES>() };
+        if(!HidD_GetAttributes(handle,ref attrs) || attrs.VendorID!=LogitechVid ||
+           attrs.ProductID!=device.Pid || !HidD_GetPreparsedData(handle,out var data))return false;
+        try {
+            var caps=new HIDP_CAPS();
+            return HidP_GetCaps(data,ref caps)==0x110000 && caps.UsagePage is 0xff00 or 0xff43 &&
+                caps.InputReportByteLength==20 && caps.OutputReportByteLength==20;
+        } finally { HidD_FreePreparsedData(data); }
+    }
+
     // Check identity and CHANGE_HOST on the same handle used for the switch.
     // Old scan results and sleeping slot cache entries cannot authorize a write.
-    internal static async Task<string> VerifiedRequest(LogitechDevice device, int? channel)
+    internal static async Task<string> VerifiedRequest(LogitechDevice device, int? channel, CancellationToken token=default)
     {
         if (channel is < 1 or > 3 || device.Vid != LogitechVid ||
             (device.IsReceiver ? device.DeviceIndex is < 1 or > 6 :
@@ -21,18 +66,9 @@ public partial class HidppEngine
             using var handle = CreateFile(device.Path, GENERIC_READ | GENERIC_WRITE,
                 FILE_SHARE_READ | FILE_SHARE_WRITE, IntPtr.Zero, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, IntPtr.Zero);
             if (handle.IsInvalid) return Marshal.GetLastWin32Error()==5 ? "Access denied" : "Unavailable";
-            var attrs = new HIDD_ATTRIBUTES { Size = Marshal.SizeOf<HIDD_ATTRIBUTES>() };
-            if (!HidD_GetAttributes(handle, ref attrs) || attrs.VendorID != LogitechVid ||
-                attrs.ProductID != device.Pid || !HidD_GetPreparsedData(handle, out var data)) return "Device changed";
-            try {
-                var caps = new HIDP_CAPS();
-                if (HidP_GetCaps(data, ref caps) != 0x110000 ||
-                    caps.UsagePage is not (0xff00 or 0xff43) ||
-                    caps.InputReportByteLength != 20 || caps.OutputReportByteLength != 20)
-                    return "Unsupported endpoint";
-            } finally { HidD_FreePreparsedData(data); }
-
-            using var deadline = new CancellationTokenSource(500);
+            if(!ValidEndpoint(handle,device))return "Device changed or unsupported endpoint";
+            using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(500);
             await using var port = new FileStream(handle, FileAccess.ReadWrite, 1, true);
             byte[] request = new byte[20];
             request[0]=0x11;
@@ -55,7 +91,7 @@ public partial class HidppEngine
             await port.WriteAsync(request,deadline.Token);
             return "Sent";
         }
-        catch (OperationCanceledException) { return "No response"; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return "No response"; }
         catch (IOException) { return "Disconnected"; }
         catch (UnauthorizedAccessException) { return "Access denied"; }
     }
