@@ -137,7 +137,7 @@ struct EdgeSettings: View {
                 ForEach(1...3, id: \.self) { ch in
                     Text(ch == home ? "This Mac · inactive" : names[ch-1]).tag(ch).disabled(ch == home)
                 }
-            }.labelsHidden().frame(maxWidth: 130)
+            }.labelsHidden().controlSize(.small).frame(width: 116)
         }
     }
 
@@ -146,10 +146,6 @@ struct EdgeSettings: View {
     }
     var body: some View {
         Section("Screen edges") {
-            Toggle("Switch at the screen edge",isOn:Binding(get:{monitor.armed},set:{ enabled in
-                guard enabled else { monitor.stop(); return }
-                model.arm(home)
-            })).disabled(!ready || model.busy)
             if home==0 { Text("Choose this Mac’s channel first.").foregroundStyle(.secondary) }
             else if !ready { Text("Assign an edge to another channel to start switching.").foregroundStyle(.secondary) }
             if monitor.armed { Text("Turn off switching to change the layout.").foregroundStyle(.secondary) }
@@ -161,23 +157,13 @@ struct EdgeSettings: View {
                 ForEach(monitor.screens,id:\.self) { screen in Text(screen.localizedName).tag(EdgeMonitor.id(screen)) }
             }
             Toggle("Use this display",isOn:layout.enabled)
-            VStack(spacing: 8) {
-                edgeMenu(2)
-                HStack {
-                    edgeMenu(0)
-                    Image(systemName: "display").font(.largeTitle).foregroundStyle(Color.accentColor)
-                        .frame(maxWidth: .infinity)
-                    edgeMenu(1)
-                }
-                edgeMenu(3)
-            }.padding(.vertical, 6).disabled(!layout.wrappedValue.enabled)
         }.disabled(monitor.armed || model.busy)
         Section("Active Area") {
             let sides = layout.wrappedValue.highlights(home: home)
             let frame = monitor.screens.first { EdgeMonitor.id($0) == id }?.frame
             let aspect = min(3.5, max(0.55, (frame?.width ?? 16) / max(1, frame?.height ?? 9)))
             let w = min(200, 120 * aspect), h = min(120, 200 / aspect)
-            ZStack {
+            let diagram = ZStack {
                 RoundedRectangle(cornerRadius: 7).stroke(.secondary,lineWidth:2)
                 Text("\(Int(span))%").font(.title2.monospacedDigit())
                 ForEach(sides, id: \.self) { side in
@@ -186,7 +172,19 @@ struct EdgeSettings: View {
                         .offset(x:side == 0 ? -w/2 : side == 1 ? w/2 : 0,
                                 y:side == 2 ? -h/2 : side == 3 ? h/2 : 0)
                 }
-            }.frame(width:w,height:h).frame(maxWidth:.infinity).padding(.vertical,8)
+            }.frame(width:w,height:h)
+            ViewThatFits(in:.horizontal) {
+                VStack(spacing:8) {
+                    edgeMenu(2)
+                    HStack(spacing:12) { edgeMenu(0); diagram; edgeMenu(1) }
+                    edgeMenu(3)
+                }.fixedSize()
+                VStack(spacing:8) {
+                    HStack { edgeMenu(0); edgeMenu(2) }
+                    diagram
+                    HStack { edgeMenu(3); edgeMenu(1) }
+                }
+            }.disabled(!layout.wrappedValue.enabled).frame(maxWidth:.infinity).padding(.vertical,8)
             Slider(value:$span,in:10...100,step:5) { Text("Active length") }
                 .onChange(of:span) { _, value in monitor.preview(home:home,span:value,display:id) }
             if layout.wrappedValue.sample {
@@ -198,9 +196,11 @@ struct EdgeSettings: View {
         }.disabled(monitor.armed || model.busy)
         Section("Timing") {
             Slider(value:$dwell,in:50...1500,step:25) { Text("Delay · \(Int(dwell)) ms") }
+            DisclosureGroup("Advanced Timing") {
             Slider(value:$cooldown,in:200...5000,step:100) { Text("Cooldown · \(Int(cooldown)) ms") }
             Toggle("Require two separate touches",isOn:$twice)
             if twice { Slider(value:$interval,in:200...5000,step:100) { Text("Second touch · \(Int(interval)) ms") } }
+            }
         }.disabled(monitor.armed || model.busy)
     }
 }

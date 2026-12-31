@@ -1,5 +1,7 @@
 import SwiftUI
 import AppKit
+import CoreBluetooth
+import CryptoKit
 
 @MainActor final class SyncLink: ObservableObject {
     @Published var connected = false
@@ -136,6 +138,81 @@ import AppKit
     }
 }
 
+// The beacon selects an already paired computer. Only Radio opens the encrypted link.
+final class Nearby: NSObject, ObservableObject, CBCentralManagerDelegate, CBPeripheralManagerDelegate {
+    struct Peer: Identifiable {
+        let id:String, name:String
+        let channel:Int, port:Int
+    }
+    @Published var computers = [Peer]()
+    @Published var searching = false
+    @Published var message = ""
+    private var pairs = [String:String]()
+    private var central:CBCentralManager?
+    private var peripheral:CBPeripheralManager?
+    private var expiry:Timer?
+    private var uuid:CBUUID?
+
+    private func tag(_ data:Data, _ mac:String) -> Data {
+        let bytes = mac.split(separator:":").compactMap { UInt8($0,radix:16) }
+        return Data(SHA256.hash(data:data + Data(bytes)).prefix(6))
+    }
+    func start(_ address:String, _ home:Int, _ port:Int) {
+        guard let mac = Handoff.address(address), (1...3).contains(home), (1...30).contains(port) else {
+            message = "Check Bluetooth and choose this Mac’s channel first."
+            return
+        }
+        pairs = Radio().pairedNames()
+        computers = []
+        var data = Data([76,85,78,51,UInt8(home+128),UInt8(port)])
+        for _ in 0..<4 { data.append(UInt8.random(in:0...255)) }
+        let suffix = tag(data,mac)
+        data.append(suffix)
+        uuid = CBUUID(data:data)
+        searching = true
+        message = "Looking for paired computers for 30 seconds…"
+        central = CBCentralManager(delegate:self,queue:nil)
+        peripheral = CBPeripheralManager(delegate:self,queue:nil)
+        expiry = Timer.scheduledTimer(withTimeInterval:30,repeats:false) { [weak self] _ in self?.stop() }
+    }
+    func stop() {
+        guard searching else { return }
+        expiry?.invalidate()
+        central?.stopScan()
+        peripheral?.stopAdvertising()
+        central = nil
+        peripheral = nil
+        searching = false
+        message = computers.isEmpty ? "No matches. Check pairing or try manual setup." : "Choose a computer."
+    }
+    func centralManagerDidUpdateState(_ manager:CBCentralManager) {
+        guard manager === central, searching else { return }
+        if manager.state == .poweredOn { manager.scanForPeripherals(withServices:nil) }
+        else { message = "Check Bluetooth permissions or use manual setup." }
+    }
+    func peripheralManagerDidUpdateState(_ manager:CBPeripheralManager) {
+        if searching, manager === peripheral, manager.state == .poweredOn, let uuid {
+            manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey:[uuid]])
+        }
+    }
+    func centralManager(_ manager:CBCentralManager, didDiscover device:CBPeripheral,
+                        advertisementData values:[String:Any], rssi RSSI:NSNumber) {
+        guard searching, manager === central else { return }
+        var packets = (values[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []).map { $0.data }
+        if let m = values[CBAdvertisementDataManufacturerDataKey] as? Data, m.starts(with:[255,255]) {
+            packets.append(Data(m.dropFirst(2)))
+        }
+        for data in packets where data.count == 16 && data.starts(with:[76,85,78,51]) {
+            guard (1...3).contains(data[4]), (1...30).contains(data[5]) else { continue }
+            for (mac,name) in pairs where !computers.contains(where:{$0.id == mac}) {
+                if tag(data.prefix(10),mac) == data.suffix(6) {
+                    computers.append(Peer(id:mac,name:name,channel:Int(data[4]),port:Int(data[5])))
+                }
+            }
+        }
+    }
+}
+
 struct SyncSettings: View {
     @ObservedObject var link: SyncLink
     let home:Int
@@ -144,26 +221,41 @@ struct SyncSettings: View {
     @AppStorage("other") private var remote = 1
     @AppStorage("rfcomm") private var port = 5
     @State private var local = ""
+    @StateObject private var nearby = Nearby()
     var body: some View {
         Section("Paired computer") {
-            Text("Pair both computers in Bluetooth settings. On Windows or Linux, choose Listen for a Mac and turn on sync first.")
+            Text("Pair in Bluetooth settings, then choose Find Computers on both machines. Turn on sync on Windows or Linux first.")
                 .foregroundStyle(.secondary)
-            TextField("Bluetooth address", text:$address, prompt:Text("10:23:45:67:89:AB"))
+            Button(nearby.searching ? "Stop Search" : "Find Computers") {
+                if nearby.searching { nearby.stop() } else { nearby.start(local,home,port) }
+            }
+            if !nearby.message.isEmpty { Text(nearby.message).foregroundStyle(.secondary) }
+            ForEach(nearby.computers) { peer in
+                Button("\(peer.name) · \(peer.id.suffix(5)) · Channel \(peer.channel)") {
+                    nearby.stop()
+                    address = peer.id
+                    remote = peer.channel
+                    port = peer.port
+                    nearby.computers = []
+                    nearby.message = peer.name + " · " + peer.id
+                }
+            }
             Picker("Other computer", selection:$remote) {
                 ForEach(1...3,id:\.self) { i in Text(names[i-1]).tag(i) }
             }
-            Stepper("Bluetooth port \(port)", value:$port, in:1...30)
-            HStack {
-                Button("Show This Mac’s Address") { local = link.local() }
-                Text(local).textSelection(.enabled)
+            LabeledContent("This Mac",value:local).textSelection(.enabled)
+            DisclosureGroup("Manual Setup") {
+                TextField("Bluetooth address", text:$address, prompt:Text("10:23:45:67:89:AB"))
+                Stepper("Bluetooth port \(port)", value:$port, in:1...30)
+                Text("Choose Other computer is a Mac on Windows or Linux.").foregroundStyle(.secondary)
             }
-        }.disabled(link.active)
+        }.disabled(link.active).onAppear { local = link.local() }.onDisappear { nearby.stop() }
         Section("Sharing") {
             if home == 0 || home == remote {
                 Text("Choose two different channels. Set this Mac’s channel on the dashboard.")
             }
             Toggle("Connect over Bluetooth", isOn:Binding(get:{link.active},set:{ on in
-                if on { link.start(address,home,remote,port) } else { link.stop() }
+                if on { nearby.stop(); link.start(address,home,remote,port) } else { link.stop() }
             })).disabled(!link.active && (Handoff.address(address) == nil || home == 0 || home == remote))
             Text(link.status).foregroundStyle(.secondary)
             Toggle("Move pointer on arrival",isOn:$link.align)

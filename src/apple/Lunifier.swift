@@ -5,9 +5,17 @@ struct DeviceLine: Identifiable, Sendable {
     let id = UUID()
     let name: String
     let detail: String
+    let slot: Int32
 }
 
 // The synchronous C callback only accesses this collector on the scan worker.
+private actor DeviceQueue {
+    static let shared = DeviceQueue()
+    func run(_ channel:Int32, _ family:Int32, _ slot:Int32) -> (Int32,[DeviceLine]) {
+        ScanReport.run(channel,family,slot)
+    }
+}
+
 private final class ScanReport {
     var rows = [DeviceLine]()
     static func run(_ channel: Int32, _ family: Int32, _ slot: Int32) -> (Int32, [DeviceLine]) {
@@ -16,9 +24,8 @@ private final class ScanReport {
         let count = lunifier_receiver(channel, family, slot, { ptr, name, kind, slot, result in
             guard let ptr, let name, let kind else { return }
             let report = Unmanaged<ScanReport>.fromOpaque(ptr).takeUnretainedValue()
-            let label = slot == 0 ? String(cString: name) : "Receiver slot \(slot)"
-            let state = result > 0 ? "Verified" : result == 0 ? "Unverified" : "Unavailable"
-            report.rows.append(DeviceLine(name: label, detail: String(cString: kind) + " · " + state))
+            guard result > 0 else { return }
+            report.rows.append(DeviceLine(name:String(cString:name),detail:String(cString:kind),slot:slot))
         }, context)
         return (count, report.rows)
     }
@@ -46,7 +53,7 @@ private final class ScanReport {
     let monitor=EdgeMonitor()
     @Published var request=0
     @Published var globalKeys=false
-    @Published var family=UserDefaults.standard.object(forKey:"family") as? Int ?? 3 {
+    @Published var family=UserDefaults.standard.object(forKey:"family") as? Int ?? 4 {
         didSet { UserDefaults.standard.set(family,forKey:"family"); devices=[]; status="Check your devices." }
     }
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
@@ -56,6 +63,7 @@ private final class ScanReport {
     private var launched = false
     init() {
         UserDefaults.standard.removeObject(forKey:"kvm")
+        monitor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in:&observers)
         monitor.$armed.assign(to:&$armed)
         monitor.$shortcuts.assign(to:&$globalKeys)
         sync.suppressEdges = { [weak monitor = self.monitor] in monitor?.guardArrival() }
@@ -114,6 +122,19 @@ private final class ScanReport {
             window.orderOut(nil)
         }
     }
+    private var refreshing = false
+    func refresh() async {
+        guard !busy, !refreshing, !monitor.paused, deskWindow?.isVisible == true,
+              ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] == nil else { return }
+        refreshing = true
+        defer { refreshing = false }
+        let filter=family, selected=slot
+        let (_,rows) = await DeviceQueue.shared.run(0,Int32(filter),Int32(selected))
+        guard !busy, family == filter, slot == selected, !Task.isCancelled else { return }
+        devices = rows
+        let message = rows.isEmpty ? "Wake your devices or check Input Monitoring." : "Ready"
+        if status != message { status = message }
+    }
     @Published var busy = false
     func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5) {
         guard !busy, (0...3).contains(channel), (0...4).contains(family), (0...6).contains(slot) else { return }
@@ -123,7 +144,7 @@ private final class ScanReport {
         status = "Checking devices…"
         Task {
             let filter=Int32(family), selected=Int32(slot)
-            let (count, rows) = await Task.detached { ScanReport.run(Int32(channel),filter,selected) }.value
+            let (count, rows) = await DeviceQueue.shared.run(Int32(channel),filter,selected)
             if channel > 0 && count > 0 && sync.generation == session {
                 sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
             }
@@ -173,7 +194,7 @@ private final class ScanReport {
                 }
             }
         }
-        MenuBarExtra("Lunifier", systemImage:"display.2") { Tray(control:control, monitor:control.monitor, sync:control.sync) }
+        MenuBarExtra("Lunifier", systemImage:control.armed ? "checkmark.circle.fill" : "pause.circle") { Tray(control:control, monitor:control.monitor, sync:control.sync) }
     }
 }
 
@@ -190,9 +211,10 @@ struct Tray: View {
     }
     var body: some View {
         Button("Show Lunifier") { show() }
-        Button(monitor.armed ? "Stop edge switching" : "Start edge switching") {
-            if monitor.armed { monitor.stop() } else { control.arm(home) }
-        }.disabled(control.busy || (!monitor.armed && !control.canArm(home)))
+        Divider()
+        Toggle("Edge Switching", isOn:Binding(get:{monitor.armed},set:{ on in
+            if on { control.arm(home) } else { monitor.stop() }
+        })).disabled(control.busy || (!monitor.armed && !control.canArm(home)))
         if sync.active { Button("Disconnect Bluetooth sync") { sync.stop() } }
         Divider()
         ForEach(1...3,id:\.self) { ch in
@@ -251,6 +273,8 @@ struct DeskView: View {
     @AppStorage("minimized") private var minimized = false
     @AppStorage("keysEnabled") private var keysEnabled = false
     @AppStorage("repeat") private var persistentEdges = true
+    @State private var side = 1
+    @State private var destination = 2
     @State private var pending = 0
     @State private var asking = false
     private func title(_ i:Int) -> String {
@@ -274,6 +298,7 @@ struct DeskView: View {
     }
     private var connection: some View {
         Section("Devices") {
+            DisclosureGroup(control.family == 4 ? "Connection · Automatic" : "Connection · Custom") {
             Picker("Connection", selection: $control.family) {
                 Text("All supported Logitech devices").tag(4)
                 Text("Paired mouse or keyboard").tag(3)
@@ -285,12 +310,26 @@ struct DeskView: View {
             if control.family < 3 {
                 Picker("Receiver slot", selection: $control.slot) {
                     Text("All verified slots").tag(0)
-                    ForEach(1...6, id: \.self) { Text("Slot \($0)").tag($0) }
+                    ForEach(1...6, id: \.self) { Text(["①","②","③","④","⑤","⑥"][$0-1]).tag($0) }
                 }
                 .disabled(control.armed)
             }
+            }
             ForEach(control.devices) { device in
-                LabeledContent(device.name, value: device.detail)
+                HStack {
+                    if let url = Bundle.main.url(forResource:device.detail.lowercased(),withExtension:"svg",subdirectory:"marks"),
+                       let mark = NSImage(contentsOf:url) {
+                        Image(nsImage:mark).resizable().scaledToFit().frame(width:24,height:24).accessibilityLabel(device.detail)
+                    } else { Text(device.detail) }
+                    Text(device.name)
+                    Spacer()
+                    if device.slot > 0 {
+                        Text(String(device.slot)).font(.system(.body, design:.rounded, weight:.semibold))
+                            .padding(.horizontal,8).padding(.vertical,4)
+                            .background(.quaternary, in:RoundedRectangle(cornerRadius:6))
+                            .accessibilityLabel("Receiver slot \(device.slot)")
+                    }
+                }.help(device.detail)
             }
             HStack {
                 if control.busy { ProgressView().controlSize(.small) }
@@ -300,6 +339,12 @@ struct DeskView: View {
                 Button("Check Devices") { control.receiver(0) }
             }
         }.disabled(control.busy)
+        .task {
+            while !Task.isCancelled {
+                await control.refresh()
+                do { try await Task.sleep(for:.seconds(12)) } catch { break }
+            }
+        }
     }
 
     private var channels: some View {
@@ -308,6 +353,11 @@ struct DeskView: View {
                 Text("Choose a channel").tag(0)
                 ForEach(1...3, id: \.self) { Text(title($0)).tag($0) }
             }.disabled(control.busy || control.armed)
+            DisclosureGroup("Rename Channels") {
+                TextField("Channel 1", text:$first)
+                TextField("Channel 2", text:$second)
+                TextField("Channel 3", text:$third)
+            }
             ForEach(1...3, id: \.self) { i in
                 if i == home {
                     HStack {
@@ -325,14 +375,7 @@ struct DeskView: View {
                     }.buttonStyle(.plain).disabled(!allowed(i))
                 }
             }
-            Button { selection = .edges } label: {
-                HStack {
-                    Label("Screen Edges", systemImage: Pane.edges.symbol)
-                    Spacer()
-                    Text(control.armed ? "On" : "Off").foregroundStyle(.secondary)
-                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-                }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+
         }
     }
 
@@ -367,12 +410,13 @@ struct DeskView: View {
                 Text("Dark").tag(2)
             }
         }
-        Section("Channel Names") {
-            TextField("Channel 1", text: $first, prompt: Text("Optional"))
-            TextField("Channel 2", text: $second, prompt: Text("Optional"))
-            TextField("Channel 3", text: $third, prompt: Text("Optional"))
-        }
-        Text(control.status).foregroundStyle(.secondary)
+
+        VStack(spacing:6) {
+            Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:64,height:64)
+            Text("Lunifier 3.0 RC8").font(.headline)
+            Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
+            Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
+        }.frame(maxWidth:.infinity).padding(.vertical,10)
     }
 
     @ViewBuilder private var diagnostics: some View {
@@ -394,10 +438,7 @@ struct DeskView: View {
                 Text(line.element).font(.caption.monospaced()).textSelection(.enabled)
             }
         }
-        Section("About") {
-            LabeledContent("Lunifier", value: "3.0 RC4")
-            Link("GitHub and Support", destination: URL(string:"https://github.com/silviuk/Lunifier")!)
-        }
+
     }
 
     #if DEBUG
@@ -450,6 +491,32 @@ struct DeskView: View {
     }
     #endif
 
+    @ViewBuilder private var setup: some View {
+        if let screen = control.monitor.screens.first, !control.armed,
+           control.monitor.layouts.values.allSatisfy({ $0.sample }) {
+            Section("Set Up Your First Edge") {
+                if home == 0 { Text("Choose this Mac’s channel under Easy-Switch first.") }
+                else {
+                    Picker("Edge on \(screen.localizedName)", selection:$side) {
+                        ForEach(0..<4, id:\.self) { Text(["Left","Right","Top","Bottom"][$0]).tag($0) }
+                    }
+                    Picker("Switch to",selection:$destination) {
+                        ForEach(1...3,id:\.self) { Text(title($0)).tag($0).disabled($0 == home) }
+                    }
+                    Button("Assign Edge") {
+                        var layout = Layout()
+                        layout.channels[side] = destination
+                        control.monitor.layouts[EdgeMonitor.id(screen)] = layout
+                        displayID = EdgeMonitor.id(screen)
+                        selection = .edges
+                    }.disabled(destination == home || control.busy)
+                }
+            }.onChange(of:home,initial:true) { _, value in
+                if destination == value { destination = value == 1 ? 2 : 1 }
+            }
+        }
+    }
+
     private var pane: Pane { selection ?? .dashboard }
 
     var body: some View {
@@ -464,7 +531,14 @@ struct DeskView: View {
             Form {
                 switch pane {
                 case .dashboard:
+                    Section {
+                        Toggle("Edge Switching", isOn:Binding(get:{control.armed},set:{ on in
+                            if on { control.arm(home) } else { control.monitor.stop() }
+                        })).toggleStyle(.switch).disabled(control.busy || (!control.armed && !control.canArm(home)))
+                        Button("Configure Screen Edges…") { selection = .edges }
+                    }
                     channels
+                    setup
                     connection
                 case .edges:
                     EdgeSettings(model: control, monitor: control.monitor, home: home, names: (1...3).map(title), selected: $displayID)
@@ -476,7 +550,8 @@ struct DeskView: View {
             .formStyle(.grouped)
             .id(pane)
             .navigationTitle(pane.rawValue)
-            .frame(minWidth: 380)
+            .navigationSubtitle(control.armed ? (control.busy || asking ? "Paused" : "Edge switching active") : "Edge switching off")
+            .frame(minWidth: 380, maxWidth: .infinity)
         }
         #if DEBUG
         .task {

@@ -11,6 +11,14 @@
 @end
 
 @implementation Radio
+- (NSDictionary<NSString *, NSString *> *)pairedNames {
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (IOBluetoothDevice *device in [IOBluetoothDevice pairedDevices]) {
+        NSString *mac = [device.addressString.uppercaseString stringByReplacingOccurrencesOfString:@"-" withString:@":"];
+        if (mac && device.isPaired) names[mac] = device.name ?: mac;
+    }
+    return names;
+}
 - (NSString *)localAddress {
     return [[[IOBluetoothHostController defaultController] addressAsString] stringByReplacingOccurrencesOfString:@"-" withString:@":"] ?: @"";
 }
