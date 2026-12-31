@@ -320,6 +320,7 @@ enum Pane: String, CaseIterable, Identifiable {
 }
 
 struct DeskView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @State private var selection: Pane? = .dashboard
     @State private var displayID = ""
     @AppStorage("appearance") private var theme = 0
@@ -478,7 +479,13 @@ struct DeskView: View {
         }
 
         VStack(spacing:6) {
-            Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:64,height:64)
+            // Use the bundled artwork directly. Looking up the Launch Services icon
+            // while SwiftUI lays out Settings can block the main thread.
+            if let url = Bundle.main.url(forResource:colorScheme == .dark ? "lunifier-dark" : "lunifier-light",
+                                         withExtension:"svg", subdirectory:"marks"),
+               let mark = NSImage(contentsOf:url) {
+                Image(nsImage:mark).resizable().frame(width:64,height:64).accessibilityHidden(true)
+            }
             Text("Lunifier 3.0 RC10").font(.headline)
             Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
             Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
