@@ -81,7 +81,7 @@ sealed partial class PanelView {
     bool loading=true;
     int selected;
     const string startupKey=@"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string startupName="Lunifier";
+    const string startupName="Lunifier3";
     static Slider Range(string label,int min,int max,int step,int value) =>
         new(){Header=label,Minimum=min,Maximum=max,StepFrequency=step,Value=value};
     static Button ActionButton(string title,Action click) {
@@ -190,11 +190,19 @@ sealed partial class PanelView {
                 else key.DeleteValue(startupName,false);
             } catch {status.Text="Windows blocked the startup change.";}
         };
-        body.Children.Add(host);
         body.Children.Add(login);
         body.Children.Add(minimized);
         body.Children.Add(resume);
         body.Children.Add(ActionButton("Import 2.x layout and timing",Import));
+        var about=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,14,0,4)};
+        about.Children.Add(new Image{Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///icon.png")),Width=54,Height=54});
+        var version=Title("Lunifier 3.0 RC8",19);
+        version.HorizontalAlignment=HorizontalAlignment.Center;
+        about.Children.Add(version);
+        about.Children.Add(Label("Silviu Vlasceanu · MIT License"));
+        var website=new HyperlinkButton{Content="Lunifier website ↗",NavigateUri=new Uri("https://silviuk.github.io/Lunifier/"),HorizontalAlignment=HorizontalAlignment.Center};
+        about.Children.Add(website);
+        current.Children.Add(about);
         Tab("Diagnostics","\uE9D9");
         Card("Activity log","\uE9F9");
         body.Children.Add(level);
@@ -205,8 +213,7 @@ sealed partial class PanelView {
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 RC7 · Silviu Vlasceanu · MIT"));
-        body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
+
     }
     void CopyText(string text) {
         try { var data=new DataPackage();data.SetText(text);Clipboard.SetContent(data); }

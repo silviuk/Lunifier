@@ -13,8 +13,11 @@ function Install-Previous($version, $folder, $digest) {
     $p = Start-Process "$env:RUNNER_TEMP\$name" -WindowStyle Hidden -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /DIR=`"$folder`"" -Wait -PassThru
     if ($p.ExitCode) { throw "Install failed for $version" }
 }
-Install-Previous '2.2.5' $dest '3892426bf6e1c9c6b335c44e95f936ca24ba4ae7ed3c7ee5b447d4011dc0bf9d'
+$legacyDir = $dest
+$dest = Join-Path $env:LOCALAPPDATA 'Programs\Lunifier 3'
+Install-Previous '2.2.5' $legacyDir '3892426bf6e1c9c6b335c44e95f936ca24ba4ae7ed3c7ee5b447d4011dc0bf9d'
 Install-Previous '3.0.0-rc.4' $preview 'b7b80a451922ceead99b3e56e827b38ebb4b350b445735cb188888e0f9498197'
+$legacyExe = (Get-FileHash "$legacyDir\Lunifier.exe").Hash
 $shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Lunifier.lnk'
 if (!(Test-Path $shortcut) -or !(Test-Path "$preview\Lunifier3.exe")) { throw 'Upgrade prerequisites missing' }
 if (!(Test-Path $run)) { New-Item -Path $run | Out-Null }
@@ -23,13 +26,14 @@ $settings = "$env:LOCALAPPDATA\Lunifier3\desk.json"
 New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
 Set-Content $settings '{"Home":0,"Theme":1,"Delay":350,"Edges":{},"Provider":0}'
 $hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.7.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
-if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'In-place upgrade failed' }
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'Side by side installation failed' }
 $login = Get-ItemProperty $run
-if ($login.Lunifier3Preview -or (Test-Path $shortcut) -or $login.Lunifier -ne "`"$dest\Lunifier.exe`" --minimized") { throw 'Login migration failed' }
+if ($login.Lunifier3Preview -or !(Test-Path $shortcut) -or $login.Lunifier3 -ne "`"$dest\Lunifier.exe`"") { throw 'Login migration failed' }
+if ((Get-FileHash "$legacyDir\Lunifier.exe").Hash -ne $legacyExe) { throw '2.x was overwritten' }
 if ((Get-FileHash $settings).Hash -ne $hash) { throw 'Settings changed' }
 $p = Start-Process "$preview\unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
-if ($p.ExitCode -or !(Get-ItemProperty $run).Lunifier) { throw 'Removing RC4 broke startup' }
+if ($p.ExitCode -or !(Get-ItemProperty $run).Lunifier3) { throw 'Removing RC4 broke startup' }
 $legacy = "$env:APPDATA\Lunifier\config.json"
 New-Item -ItemType Directory -Force (Split-Path $legacy) | Out-Null
 Set-Content $legacy '{"my_channel":2,"target_channel":3,"hold_delay_ms":225,"start_minimized":true,"connection_support":"unifying","sync_clipboard":true,"bt_p2p_enabled":true,"edge_channels":{"left":3},"theme":"dark"}'
@@ -51,14 +55,11 @@ function Invoke-InstalledDesk {
 }
 $existing = Invoke-InstalledDesk
 if ($existing.Theme -ne 1 -or $existing.Home -ne 0) { throw 'Existing settings lost' }
-# Repeat with the previous release candidate in the same install location.
-Install-Previous '3.0.0-rc.6' $dest '543c7bff0c3975e5011ddbc6373dfa099dbec773da2d57c7b91e8aa13e43a4f6'
-$hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.7.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
-if ($p.ExitCode -or (Get-FileHash $settings).Hash -ne $hash -or
-    (Get-ItemProperty $run).Lunifier -ne $login.Lunifier -or
-    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.7*') { throw 'RC6 upgrade failed' }
-Write-Host 'RC6 upgrade, profile and startup checks passed'
+# A second setup must leave 2.x and its login shortcut untouched.
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+if ($p.ExitCode -or !(Test-Path $shortcut) -or
+    (Get-ItemProperty $run).Lunifier3 -ne $login.Lunifier3 -or
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'Reinstallation failed' }
 Move-Item -LiteralPath $settings -Destination "$settings.before"
 $first = Invoke-InstalledDesk
 if ($first.Home -ne 1 -or $first.Theme -ne 2 -or $first.Provider -ne 7 -or $first.Remote -ne 2 -or
@@ -78,4 +79,15 @@ if ($fallback.Home -ne 0 -or $fallback.Resume -or (Get-Content $legacy) -ne '{ba
 Write-Host 'First launch migration, consent defaults, damaged files and profile precedence passed'
 $p = Start-Process "$dest\Lunifier.exe" -WindowStyle Hidden -ArgumentList '--smoke' -PassThru
 if (!$p.WaitForExit(30000) -or $p.ExitCode) { throw 'Upgraded launch failed' }
-Write-Host '2.2.5 and RC4 upgrade, login, settings, RC4 uninstall and WinUI smoke passed'
+$p = Start-Process "$dest\unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
+if ($p.ExitCode -or !(Test-Path $shortcut) -or (Get-ItemProperty $run).Lunifier3 -or
+    (Get-FileHash "$legacyDir\Lunifier.exe").Hash -ne $legacyExe) { throw 'Uninstall damaged 2.x or left login behind' }
+# Exercise the old shared identity after removing the separate 3.x installation.
+$dest = $legacyDir
+Install-Previous '3.0.0-rc.7' $dest '066a6ee8775ac54ad640f612af742ff46108e1a3483d87e8bb5afa322fada596'
+$hash = (Get-FileHash $settings).Hash
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.8.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+if ($p.ExitCode -or (Get-FileHash $settings).Hash -ne $hash -or
+    (Get-ItemProperty $run).Lunifier3 -notlike "*$dest\Lunifier.exe*" -or
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC7 upgrade failed' }
+Write-Host '2.x coexistence, login, independent uninstall, profile migration and RC7 upgrade passed'

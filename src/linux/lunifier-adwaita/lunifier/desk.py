@@ -1,4 +1,4 @@
-"""Lunifier 3.0 RC7. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC8. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -16,6 +16,7 @@ from .paired import PairedLink, entry, valid_peer, safe_text, normalize_peer
 from .clipboard import ClipboardManager, CursorManager
 from .monitors import get_monitor_for_point, get_virtual_desktop_bounds
 from .tray import LunifierTray
+from .logger import log
 from .shortcuts import Shortcuts
 
 PATH = Path(GLib.get_user_config_dir()) / "lunifier3" / "desk.json"
@@ -68,9 +69,19 @@ def save_settings(cfg):
             Path(tmp.name).unlink(missing_ok=True)
 
 
+class Page(Gtk.ScrolledWindow):
+    def __init__(self):
+        self.groups = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=22,
+                              margin_top=18, margin_bottom=24, margin_start=18, margin_end=18)
+        super().__init__(child=self.groups, hscrollbar_policy=Gtk.PolicyType.NEVER, hexpand=True)
+
+    def add(self, group):
+        self.groups.append(group)
+
+
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC7", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC8", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -107,7 +118,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.sidebar.connect("row-activated", self.navigate)
 
         def tab(key, title, icon):
-            content = Adw.PreferencesPage()
+            content = Page()
             self.stack.add_titled_with_icon(content, key, title, icon)
             row = Gtk.ListBoxRow()
             line = Gtk.Box(spacing=12, margin_start=10, margin_end=10, margin_top=10, margin_bottom=10)
@@ -119,6 +130,10 @@ class Desk(Adw.ApplicationWindow, Advanced):
             return content
 
         page = tab("desk", "Dashboard", "user-home-symbolic")
+        switching = Adw.PreferencesGroup()
+        page.add(switching)
+        self.enabled = Adw.SwitchRow(title="Edge switching")
+        switching.add(self.enabled)
         group = Adw.PreferencesGroup(title="Easy-Switch")
         page.add(group)
         self.protect_settings = False
@@ -145,7 +160,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             row = Adw.ComboRow(title=key, model=Gtk.StringList.new(values))
             val = cfg.get(key)
             row.set_selected(val if type(val) is int and 0 <= val < len(values) else 0)
-            group.add(row)
+            (group.add_row if isinstance(group, Adw.ExpanderRow) else group.add)(row)
             return row
 
         channels = ["Channel 1", "Channel 2", "Channel 3"]
@@ -161,11 +176,17 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.rows.append(row)
             self.indicators.append(indicator)
             group.add(row)
-        self.edge_status = Adw.ActionRow(title="Screen edges", activatable=True)
-        self.edge_status.add_prefix(Gtk.Image(icon_name="view-fullscreen-symbolic"))
-        self.edge_status.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        self.edge_status.connect("activated", lambda *_: self.stack.set_visible_child_name("edges"))
-        group.add(self.edge_status)
+        self.setup = Adw.ExpanderRow(title="Set up your first edge")
+        switching.add(self.setup)
+        self.first_side = combo(self.setup, "Screen edge", list(EDGES))
+        self.first_side.set_selected(1)
+        self.first_target = combo(self.setup, "Switch to", channels)
+        self.first_target.set_selected(1)
+        assign = Adw.ActionRow(title="Assign and review", activatable=True)
+        assign.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        assign.connect("activated", self.assign_first)
+        self.setup.add_row(assign)
+        self.edge_status = action(switching, "Configure screen edges", lambda: self.stack.set_visible_child_name("edges"))
         hardware = Adw.PreferencesGroup(title="Devices")
         page.add(hardware)
         # Migrate the original connection IDs. Never resume a removed mode.
@@ -174,7 +195,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
             cfg["resume"] = False
             old = 0
         cfg["Connection"] = old-2 if old>=6 else old
-        self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
+        self.connections = Adw.ExpanderRow(title="Connection")
+        hardware.add(self.connections)
+        self.provider = combo(self.connections, "Connection", ["Automatic · all Logitech devices", "Logi Bolt",
                                     "Unifying", "Huawei WYN · discovery only", "Bluetooth only", "USB receivers only", "Solaar"])
         self.provider.set_use_subtitle(True)
         self.info = Adw.ActionRow(title=notice or "Wake your mouse or keyboard, then check devices.", use_markup=False)
@@ -190,9 +213,6 @@ class Desk(Adw.ApplicationWindow, Advanced):
         edges = Adw.PreferencesGroup(title="Display layout")
         edge_page.add(edges)
         self.setup_layout(edges,combo,cfg)
-        self.edges = self.edge_map(edges, cfg)
-        self.enabled = Adw.SwitchRow(title="Switch at the screen edge")
-        edges.add(self.enabled)
         self.parked = None
         self.repeat = Adw.SwitchRow(title="Rearm after the pointer returns")
         edges.add(self.repeat)
@@ -206,30 +226,31 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
         self.tray = LunifierTray(self.present, self.close, self.shortcut)
+        self.tray.toggle = lambda: self.enabled.set_active(not self.enabled.get_active()) if self.enabled.get_sensitive() and not self.busy else None
         handoff = Adw.PreferencesGroup(title="Optional Bluetooth sync",
-            description="You can switch channels without pairing the computers. To share text or pointer position, pair them in Bluetooth settings and enter each computer’s details on the other.")
+            description="Pair both computers in Bluetooth settings, then choose Find computers on both. Only paired computers running a search appear here.")
         self.no_sync = "--no-btsync" in sys.argv or os.getenv("LUNIFIER_NO_BTSYNC")=="1" or (Path(__file__).parent / "no-btsync").exists()
         if not self.no_sync:
             link_page = tab("link", "Bluetooth sync", "bluetooth-symbolic")
             link_page.add(handoff)
         self.address = Adw.EntryRow(title="Other computer’s Bluetooth address")
         self.address.set_text(str(cfg.get("peer", "")))
-        local = Adw.ActionRow(title="Show this computer’s Bluetooth address", activatable=True)
-        def show_address(*_):
-            def lookup():
-                value = get_local_bluetooth_mac()
-                GLib.idle_add(local.set_subtitle, value or "Check Bluetooth settings.")
-            threading.Thread(target=lookup, daemon=True).start()
-        local.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        local.connect("activated", show_address)
-        handoff.add(local)
-        handoff.add(self.address)
+        self.search = None
+        self.results = []
+        self.find = action(handoff, "Find computers", self.find_peers)
+        self.hand = handoff
+        self.local = Adw.ActionRow(title="This computer’s Bluetooth address", subtitle_selectable=True)
+        handoff.add(self.local)
         self.remote = combo(handoff, "Other computer", channels)
         if "Other computer" not in cfg:
             self.remote.set_selected(1)
-        self.port = self.spin(handoff,cfg,"bt_rfcomm_port","Bluetooth port",1,30,1,5)
-        self.listen = self.toggle(handoff,cfg,"listen","Listen for a Mac")
-        self.listen.set_subtitle("Turn this on here, then connect from the Mac.")
+        manual = Adw.ExpanderRow(title="Manual setup")
+        handoff.add(manual)
+        manual.add_row(self.address)
+        self.manual = manual
+        self.port = self.spin(manual,cfg,"bt_rfcomm_port","Bluetooth port",1,30,1,5)
+        self.listen = self.toggle(manual,cfg,"listen","Other computer is a Mac")
+        self.listen.set_subtitle("A Mac always starts the connection.")
         self.link = Adw.SwitchRow(title="Connect over Bluetooth")
         self.copy = Adw.SwitchRow(title="Share plain text after switching",
             subtitle=WAYLAND_SHARING if self.wayland else
@@ -255,14 +276,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         hide.connect("activated", self.hide_tray)
         appearance.add(hide)
         self.confirm = self.toggle(appearance, cfg, "confirm", "Confirm manual switches", True)
-        labels = Adw.PreferencesGroup(title="Channel names")
-        page.add(labels)
+        labels = Adw.ExpanderRow(title="Rename channels")
+        group.add(labels)
         self.names = []
         for i in range(3):
             entry = Adw.EntryRow(title=f"Channel {i+1}")
             entry.set_text(str(cfg.get(f"name{i}", ""))[:32])
             self.names.append(entry)
-            labels.add(entry)
+            labels.add_row(entry)
         self.diagnostics(page, tab("diagnostics", "Diagnostics", "view-list-symbolic"), combo, cfg)
         self.stack.connect("notify::visible-child-name", self.sync_sidebar)
         self.sync_sidebar()
@@ -286,8 +307,58 @@ class Desk(Adw.ApplicationWindow, Advanced):
             from .wayland import ShellBridge
             self.bridge = ShellBridge(self)
         self.watch_displays()
+        self.refresh_generation = 0
+        self.refreshing = False
+        self.refresh_timer = 0
+        self.first_target.connect("notify::selected", self.validate_first)
+        if app.get_application_id() != "io.github.silviuk.Lunifier.Test":
+            self.refresh_timer = GLib.timeout_add_seconds(12, self.refresh_devices)
+            self.connect("map", lambda *_: GLib.idle_add(self.refresh_once))
+            self.provider.connect("notify::selected", lambda *_: GLib.idle_add(self.refresh_once))
         if not self.wayland:
             self.resume_edges()
+
+    def validate_first(self, *_):
+        if not self.loading and self.first_target.get_selected() == self.home.get_selected():
+            self.first_target.set_selected(1 if self.home.get_selected()==0 else 0)
+
+    def assign_first(self, *_):
+        target = self.first_target.get_selected()
+        edge = self.edges[self.first_side.get_selected()]
+        if target in range(3) and target != self.home.get_selected() and not edge.get_selected():
+            edge.set_selected(target+1)
+            self.stack.set_visible_child_name("edges")
+
+    def refresh_once(self):
+        self.refresh_devices()
+        return False
+
+    def refresh_devices(self):
+        if self.closed:
+            return False
+        if (self.refreshing or self.busy or self.prompt or not self.get_mapped()
+                or self.stack.get_visible_child_name() != "desk" or self.provider.get_selected()==3):
+            return True
+        backend, generation = self.backend(), self.refresh_generation
+        self.refreshing = True
+        def display(result):
+            self.refreshing = False
+            if (self.closed or self.busy or self.prompt or generation != self.refresh_generation
+                    or self.backend() is not backend or self.stack.get_visible_child_name() != "desk"):
+                return False
+            lines = result.splitlines()
+            self.show_devices(lines if all(" · " in line for line in lines) else [])
+            if not self.protect_settings and not self.info.get_title().startswith(("Imported","Couldn’t")):
+                self.info.set_title("Ready" if self.device_rows else "Wake your devices or check the connection.")
+            return False
+        def scan():
+            try:
+                result = backend.discover()
+            except Exception:
+                result = ""
+            GLib.idle_add(display, result)
+        threading.Thread(target=scan, daemon=True).start()
+        return True
 
     def resume_edges(self):
         if self.resume.get_active() and self.enabled.get_sensitive() and not self.busy and not self.prompt:
@@ -300,13 +371,13 @@ class Desk(Adw.ApplicationWindow, Advanced):
             row.set_use_markup(False)
             row.set_title(name)
         loading, self.loading = self.loading, True
-        for combo in (self.home, self.remote):
+        for combo in (self.home, self.remote, self.first_target):
             previous = combo.get_selected()
             combo.set_model(Gtk.StringList.new(self.labels))
             combo.set_selected(previous)
         for edge in self.edges:
             previous = edge.get_selected()
-            edge.set_model(Gtk.StringList.new(["Off"] + self.labels))
+            edge.set_model(Gtk.StringList.new(["Off"] + [label if len(label)<=9 else label[:8]+"…" for label in self.labels]))
             edge.set_selected(previous)
         self.loading = loading
         self.update()
@@ -317,8 +388,23 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.device_rows = []
         for line in lines:
             name, _, detail = line.partition(" · ")
-            row = Adw.ActionRow(title=name, subtitle=detail, use_markup=False)
-            row.add_prefix(Gtk.Image(icon_name="input-mouse-symbolic"))
+            parts = detail.split(" · ")
+            if parts[-1] not in ("Ready","Sent"):
+                log("Devices",line)
+                continue
+            row = Adw.ActionRow(title=name, subtitle=parts[-1], use_markup=False)
+            kind = parts[0]
+            if kind in ("Bolt", "Unifying", "Bluetooth"):
+                mark = Path(__file__).parent / "marks" / (kind.lower() + ".svg")
+                symbol = Gtk.Image.new_from_file(str(mark))
+                symbol.set_pixel_size(24)
+            else:
+                symbol = Gtk.Image(icon_name="input-mouse-symbolic")
+            symbol.set_tooltip_text(kind)
+            row.add_prefix(symbol)
+            if len(parts)>2 and parts[1].startswith("slot "):
+                row.add_suffix(Gtk.Label(label=parts[1][5:], tooltip_text=parts[1], valign=Gtk.Align.CENTER,
+                                         css_classes=["keycap","heading"]))
             self.hardware.add(row)
             self.device_rows.append(row)
 
@@ -327,8 +413,52 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if self.split.get_collapsed():
             self.split.set_show_sidebar(False)
 
+    def find_peers(self):
+        if self.search:
+            self.search.stop()
+            return
+        from .discovery import Search
+        for row in self.results:
+            self.hand.remove(row)
+        self.results.clear()
+        self.find.set_title("Stop search")
+        self.find.set_subtitle("Searching for 30 seconds…")
+        def found(mac, name, channel, port, macos):
+            def choose():
+                if self.link.get_active():
+                    return
+                if self.search:
+                    self.search.stop()
+                self.address.set_text(mac)
+                if not macos and self.home.get_selected()+1 > channel:
+                    self.port.set_value(port)
+                self.remote.set_selected(channel-1)
+                self.listen.set_active(macos)
+                self.find.set_subtitle(GLib.markup_escape_text(f"{name} · {mac}"))
+                for item in self.results:
+                    self.hand.remove(item)
+                self.results.clear()
+            row = action(self.hand, GLib.markup_escape_text(name), choose)
+            row.set_subtitle(f"{mac} · Channel {channel}")
+            self.results.append(row)
+        def finished(matches, available):
+            self.search = None
+            self.find.set_title("Find computers")
+            self.find.set_subtitle("Choose a computer." if matches else
+                "No matches. Check pairing and search on both computers." if available else
+                "Check Bluetooth permissions or use manual setup.")
+        self.search = Search(found, finished)
+        self.search.start(self.home.get_selected()+1, int(self.port.get_value()))
+
     def sync_sidebar(self, *_):
         key = self.stack.get_visible_child_name()
+        if key == "desk" and getattr(self,"refresh_timer",0):
+            GLib.idle_add(self.refresh_once)
+        if key == "link" and not self.no_sync:
+            def lookup():
+                value = get_local_bluetooth_mac()
+                GLib.idle_add(self.local.set_subtitle, value or "Check Bluetooth settings.")
+            threading.Thread(target=lookup, daemon=True).start()
         self.sidebar.select_row(self.pages[key])
         self.heading.set_title(self.stack.get_page(self.stack.get_visible_child()).get_title())
 
@@ -389,13 +519,15 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if not valid:
             self.link.set_active(False)
         active = valid and self.link.get_active()
-        for row in (self.address, self.remote, self.home, self.port, self.host, self.listen):
+        if active and self.search:
+            self.search.stop()
+        for row in (self.find, *self.results, self.address, self.remote, self.home, self.port, self.host, self.listen):
             row.set_sensitive(not active)
         self.copy.set_sensitive(bool(active and self.peer and self.peer.is_connected))
         if not active:
             self.disconnect_peer()
-            self.link.set_subtitle("Ready to connect" if valid else
-                "Choose two different channels and a paired address. On Wayland, enable the GNOME extension.")
+            self.link.set_subtitle(f"Ready to connect · {mac}" if valid else
+                "Choose a paired computer and two different channels. On Wayland, enable the GNOME extension.")
             return
         if self.peer:
             return
@@ -495,9 +627,14 @@ class Desk(Adw.ApplicationWindow, Advanced):
         if self.preview_timer and not self.closed:
             self.update()
         self.closed = True
+        if self.refresh_timer:
+            GLib.source_remove(self.refresh_timer)
+            self.refresh_timer = 0
         if self.bridge:
             self.bridge.close()
         self.unwatch_displays()
+        if self.search:
+            self.search.stop()
         self.tray.close()
         self.shutdown_advanced()
         self.disconnect_peer()
@@ -514,6 +651,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.detector = None
         mode = self.provider.get_selected()
         here = self.home.get_selected() + 1
+        self.connections.set_subtitle("Automatic" if mode == 0 else self.provider.get_selected_item().get_string())
         self.provider.set_sensitive(not self.busy)
         for n, row in enumerate(self.rows, 1):
             if n == here:
@@ -527,7 +665,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         Adw.StyleManager.get_default().set_color_scheme(
             [Adw.ColorScheme.DEFAULT, Adw.ColorScheme.FORCE_LIGHT,
              Adw.ColorScheme.FORCE_DARK][self.theme.get_selected()])
-        cfg = {c.get_title(): c.get_selected() for c in self.settings}
+        cfg = {c.get_title(): c.get_selected() for c in self.settings if c not in self.edges}
+        cfg.update({k:c.get_selected() for k,c in zip(EDGES,self.edges)})
         cfg["Connection"] = mode+2 if mode>=4 else mode
         layouts = self.capture_layout(cfg)
         cfg.update({f"name{i}": entry.get_text()[:32] for i, entry in enumerate(self.names)})
@@ -549,11 +688,15 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.draw_area()
         self.preview.set_sensitive(supported and (self.sample_display() is not None or any(ch != here for ch in targets)))
         allowed = bool(targets) and mode in (0,1,2,4,5,6) and here not in targets and supported
+        self.validate_first()
+        self.setup.set_visible(not self.protect_settings and not any(m["edges"] for m in self.maps.values())
+                               and mode != 3 and bool(self.monitors) and self.use_display.get_active())
+        self.setup.set_subtitle(self.display.get_selected_item().get_string() if len(self.monitors)>1 and self.display.get_selected_item() else "")
         self.enabled.set_sensitive(allowed)
         self.repeat.set_sensitive(allowed and not self.busy)
         if not self.enabled.get_active():
             self.parked = None
-        self.enabled.set_subtitle("Choose an edge on each display. With rearming off, this works once." if supported
+        self.enabled.set_subtitle(("Switch when the pointer reaches an assigned edge." if allowed else "Assign an edge to another channel to get started.") if supported
                                   else "Enable Lunifier in GNOME Extensions, then reopen this page. Manual switching works without it.")
         if not allowed:
             self.enabled.set_active(False)
@@ -572,7 +715,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.bridge.send(layouts, preview=preview)
         elif preview and self.preview.get_sensitive():
             self.preview_edges()
-        self.edge_status.set_subtitle(("On" if self.enabled.get_active() else "Off") if supported else "GNOME extension required")
+        active = self.enabled.get_active()
+        self.heading.set_subtitle(("Paused" if self.busy or self.prompt else "Active") if active else "Edge switching off")
+        self.tray.refresh(self.labels, here, active, allowed and not self.busy)
+        for edge in self.edges:
+            edge.set_tooltip_text(self.labels[edge.get_selected()-1] if edge.get_selected() in (1,2,3) else "Off")
 
     def trigger(self, detector, channel, edge="manual", ratio=0.5, x=0, y=0):
         if detector is self.detector and channel and self.rows[channel-1].get_activatable():
@@ -610,6 +757,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             return
         if repeat_backend and not self.repeat.get_active():
             self.enabled.set_active(False)
+        self.refresh_generation += 1
         self.busy = True
         def worker():
             sent = repeat_backend is None
@@ -630,7 +778,9 @@ class Desk(Adw.ApplicationWindow, Advanced):
             lines = message.splitlines()
             if lines and all(" · " in line for line in lines) and self.provider.get_selected() != 3:
                 self.show_devices(lines)
-                self.info.set_title("Device status" if sent else "Check the switch result for each device.")
+                self.info.set_title("No devices responded. See Diagnostics." if not self.device_rows else
+                                    "Some devices didn’t respond. See Diagnostics." if len(self.device_rows)<len(lines) else
+                                    "Switch requested" if lines[0].endswith("Sent") else "Ready")
             else:
                 self.show_devices([])
                 self.info.set_title(message)

@@ -107,24 +107,23 @@ def action(group, name, fn):
 
 
 class Advanced:
-    def edge_map(self, group, cfg):
-        grid = Gtk.Grid(column_homogeneous=True, column_spacing=6, row_spacing=6,
-                        margin_top=10, margin_bottom=10, margin_start=6, margin_end=6)
-        center = Gtk.Image(icon_name="video-display-symbolic", pixel_size=32)
-        grid.attach(center, 2, 1, 1, 1)
+    def edge_map(self, box, cfg, monitor):
+        grid = Gtk.Grid(column_homogeneous=True, column_spacing=10, row_spacing=10,
+                        halign=Gtk.Align.CENTER)
+        grid.attach(monitor, 0, 1, 2, 1)
         rows = []
-        for side, (col, row) in zip(SIDES, [(0,1), (3,1), (1,0), (1,2)]):
-            box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
-            picker = Adw.ComboRow(title=side.title(), use_subtitle=True,
-                                  model=Gtk.StringList.new(["Off","1","2","3"]))
+        for side in SIDES:
+            picker = Gtk.DropDown(model=Gtk.StringList.new(["Off","1","2","3"]), halign=Gtk.Align.FILL)
+            picker.update_property([Gtk.AccessibleProperty.LABEL], [side.title()])
             value = cfg.get(side.title())
             picker.set_selected(value if type(value) is int and value in range(4) else 0)
             rows.append(picker)
-            box.append(picker)
-            grid.attach(box, col, row, 2 if row == 1 else 3, 1)
-        holder = Adw.PreferencesRow(activatable=False, selectable=False)
-        holder.set_child(grid)
-        group.add(holder)
+            field = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+            field.append(Gtk.Label(label=side.title(), css_classes=["caption","dim-label"]))
+            field.append(picker)
+            col, row = {"top":(1,0), "left":(0,0), "right":(1,2), "bottom":(0,2)}[side]
+            grid.attach(field, col, row, 1, 1)
+        box.append(grid)
         return rows
 
     def read_displays(self):
@@ -246,7 +245,7 @@ class Advanced:
         row.set_title(label)
         value = cfg.get(key, default)
         row.set_value(value if type(value) is int and low <= value <= high else default)
-        group.add(row)
+        (group.add_row if isinstance(group, Adw.ExpanderRow) else group.add)(row)
         row.connect("notify::value", self.update)
         self.numbers[key] = row
         return row
@@ -254,7 +253,7 @@ class Advanced:
     def toggle(self, group, cfg, key, title, default=False):
         row = Adw.SwitchRow(title=title, active=cfg.get(key,default) is True)
         row.connect("notify::active", self.update)
-        group.add(row)
+        (group.add_row if isinstance(group, Adw.ExpanderRow) else group.add)(row)
         return row
 
     def active_area(self, page, cfg):
@@ -267,7 +266,7 @@ class Advanced:
         monitor.add_overlay(self.percent)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=18,
                       margin_bottom=14, margin_start=16, margin_end=16)
-        box.append(monitor)
+        self.edges = self.edge_map(box, cfg, monitor)
         self.span = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 100, 5)
         self.span.set_round_digits(0)
         self.span.update_property([Gtk.AccessibleProperty.LABEL], ["Active length (%)"])
@@ -337,6 +336,9 @@ class Advanced:
         old = cfg.get("Edge delay")
         default = [350,150,600,1000][old] if type(old) is int and 0<=old<=3 else 350
         self.delay = self.spin(group,cfg,"hold_delay_ms","Edge delay (ms)",50,1500,25,default)
+        advanced = Adw.ExpanderRow(title="Advanced timing")
+        group.add(advanced)
+        group = advanced
         self.cooldown = self.spin(group,cfg,"cooldown_ms","Cooldown (ms)",200,5000,100,500)
         self.knock = self.toggle(group,cfg,"knock_enabled","Require two separate touches")
         self.timeout = self.spin(group,cfg,"knock_timeout_ms","Second touch within (ms)",200,5000,100,1000)
@@ -418,7 +420,6 @@ class Advanced:
         page.add(group)
         path = login_path()
         self.login = Adw.SwitchRow(title="Launch at sign-in", active=path.is_file())
-        group.add(self.host)
         group.add(self.login)
         def change(row, *_):
             try:
@@ -442,15 +443,17 @@ class Advanced:
         self.logs.set_right_margin(12)
         self.logs.set_top_margin(10)
         self.logs.set_bottom_margin(10)
-        log_row = Adw.PreferencesRow(activatable=False, selectable=False)
-        log_row.set_child(Gtk.ScrolledWindow(child=self.logs, min_content_height=180))
+        log_row = Adw.PreferencesRow(activatable=False, selectable=False, vexpand=True)
+        log_row.set_child(Gtk.ScrolledWindow(child=self.logs, min_content_height=180, vexpand=True))
         group.add(log_row)
         action(group,"Copy logs",lambda:self.get_clipboard().set("\n".join(self.lines)))
         action(group,"Clear view",self.clear_logs)
-        group = Adw.PreferencesGroup(title="About")
-        diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 RC7",subtitle="Silviu Vlasceanu · MIT"))
-        group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
+        about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER)
+        about.append(Gtk.Image(icon_name="lunifier", pixel_size=56))
+        about.append(Gtk.Label(label="Lunifier 3.0 RC8", css_classes=["title-2"]))
+        about.append(Gtk.Label(label="Silviu Vlasceanu · MIT License", css_classes=["dim-label"]))
+        about.append(Gtk.LinkButton(uri="https://silviuk.github.io/Lunifier/", label="Lunifier website"))
+        page.add(about)
         add_log_listener(self.append_log)
 
     def clear_logs(self):

@@ -103,7 +103,7 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.7
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.8
           ./tests/upgrade-windows.ps1
           $dest = "$env:RUNNER_TEMP\stable"
           # A private SDK with a valid host but no .NET 10 runtime must not shadow setup's runtime.
@@ -117,14 +117,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-rc.7.exe
+          path: dist/Lunifier-Setup-3.0.0-rc.8.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.21.0 -SourceAppDir "$PWD/preview" -OutputName RC7.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.22.0 -SourceAppDir "$PWD/preview" -OutputName RC8.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/RC7.msix
+          path: dist/RC8.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

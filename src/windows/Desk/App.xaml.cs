@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC7" };
+        window = new Window { Title = "Lunifier 3.0 RC8" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         void SetMinimum(double dpiScale) {
@@ -67,10 +67,11 @@ public partial class App : Application
 sealed partial class PanelView
 {
     readonly TextBlock status = Label("Wake your mouse or keyboard, then check devices.");
-    readonly ComboBox provider = Choice("Connection", ["Logitech · all supported devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
+    readonly ComboBox provider = Choice("Connection", ["Automatic · all Logitech devices", "Logi Bolt", "Unifying", "Huawei WYN · discovery only", "Bluetooth only","USB receivers only"]);
     readonly ComboBox home = Choice("This computer", ["Channel 1","Channel 2","Channel 3"]);
     readonly ComboBox theme = Choice("Theme", ["System","Light","Dark"]);
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=50, Maximum=1500, StepFrequency=25,Value=350 };
+    readonly TextBlock armHint=Label("");
     readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
     readonly ToggleSwitch repeat = new() { Header="Rearm after the pointer returns" };
     (string Edge, int X, int Y)? parked;
@@ -103,6 +104,11 @@ sealed partial class PanelView
             return device.Name;
         });
         if(!replies.SequenceEqual(candidates.Select(d=>d.Name)))throw new Exception("Device result order");
+        const string pairedMac="10:23:45:67:89:AB";
+        var beacon=Convert.FromHexString("4c554e338205010203043f336fa5adc3");
+        if(!MatchesBeacon(beacon,pairedMac) || MatchesBeacon(beacon,"10:23:45:67:89:AA") ||
+           !MatchesBeacon(Beacon(pairedMac,2,5),pairedMac) || MatchesBeacon(Beacon(pairedMac,0,5),pairedMac))
+            throw new Exception("Discovery packet");
         if(!repeat.IsOn || !confirm.IsOn)throw new Exception("New defaults");
         names[1].Text="Office";
         if(!tiles[1].label.Text.Contains("Office"))throw new Exception("Channel label");
@@ -129,7 +135,11 @@ sealed partial class PanelView
             theme.SelectedIndex=0;
             ClearPreview();
         }
-        edges["right"].SelectedIndex=2;
+        firstSide.SelectedIndex=1;
+        firstTarget.SelectedIndex=1;
+        AssignFirst();
+        if(enabled.IsOn || edges["right"].SelectedIndex!=2)throw new Exception("First edge setup");
+        Select(0);
         if(SampleArea || segments.Values.Count(s=>s.Visibility==Visibility.Visible)!=1)
             throw new Exception("Assigned edge must replace the sample");
         edges["top"].SelectedIndex=3;
@@ -154,7 +164,15 @@ sealed partial class PanelView
         }
         edges["right"].SelectedIndex=edges["top"].SelectedIndex=0;
         span.Value=40;
+        if(Environment.GetCommandLineArgs().Contains("--capture")){
+            edges["right"].SelectedIndex=2;
+            enabled.IsOn=true;
+            ShowResults("Test mouse · Bluetooth · Ready\nTest keyboard · Bolt · slot 2 · Ready\nTest mouse · Unifying · slot 3 · Ready");
+        }
         await CheckLayout();
+        enabled.IsOn=false;
+        edges["right"].SelectedIndex=0;
+        deviceRows.Children.Clear();
         if(ValidPeer("00:00:00:00:00:00") || ValidPeer("bad") || !ValidPeer("10:23:45:67:89:AB")) throw new Exception();
         if(Entry("left")!="right" || Entry("manual")!=null || SafeText(new string('a',4097))!=null) throw new Exception();
         for(int i=0;i<provider.Items.Count;i++) {
@@ -186,7 +204,7 @@ sealed partial class PanelView
         for(int i=0;i<2;i++){
             parked=("right",1919,540);
             await SendSwitch(partialSwitch,3,"right",0.5);
-            if(!enabled.IsOn || parked==null || deviceRows.Children.Count!=3 || partialSwitch.Count!=i+1)
+            if(!enabled.IsOn || parked==null || deviceRows.Children.Count!=2 || partialSwitch.Count!=i+1)
                 throw new Exception("A sleeping receiver slot disabled repeated edge switching");
         }
         repeat.IsOn=false;
@@ -259,7 +277,7 @@ sealed partial class PanelView
 
     static readonly DataTemplate choiceText=(DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>""");
-    static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=Label(title),ItemTemplate=choiceText,ItemsSource=items,SelectedIndex=0,HorizontalAlignment=HorizontalAlignment.Stretch};
+    static ComboBox Choice(string title, string[] items) => new() {MinWidth=0,Header=Label(title),ItemTemplate=choiceText,ItemsSource=items,SelectedIndex=0,MaxWidth=double.PositiveInfinity,HorizontalAlignment=HorizontalAlignment.Stretch};
     static TextBlock Label(string text) => new() {Text=text,TextWrapping=TextWrapping.Wrap};
     public PanelView()
     {
@@ -267,17 +285,37 @@ sealed partial class PanelView
         BuildShell();
         repeat.IsOn=true;
         Tab("Dashboard","\uE80F");
+        Card("Edge switching","\uE7F4");
+        var switching=new Grid{ColumnSpacing=8};
+        switching.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+        switching.ColumnDefinitions.Add(new());
+        enabled.Header=null;
+        enabled.OnContent="Active";
+        enabled.OffContent="Off";
+        enabled.MinWidth=0;
+        enabled.HorizontalAlignment=HorizontalAlignment.Right;
+        AutomationProperties.SetName(enabled,"Edge switching");
+        Grid.SetColumn(enabled,0);
+        switching.Children.Add(enabled);
+        var configure=new Button{Content="Screen edges  ›",MinWidth=0};
+        configure.Click+=(_,_)=>Select(1);
+        Grid.SetColumn(configure,1);
+        configure.HorizontalAlignment=HorizontalAlignment.Right;
+        switching.Children.Add(configure);
+        body.Children.Add(switching);
+        body.Children.Add(armHint);
+        AddSetup();
         Card("Easy-Switch","\uE8C8");
         body.Children.Add(home);
         for(int i=1;i<=3;i++)AddChannel(i);
         body.Children.Add(channelGrid);
-        var goEdges=new Button{Content=edgeSummary};
-        goEdges.Click+=(_,_)=>Select(1);
-        body.Children.Add(goEdges);
+        body.Children.Add(Details("Rename channels",names));
+
         Card("Devices","\uE772");
-        body.Children.Add(provider);
+        connectionOptions=Details("Connection · Automatic",provider);
+        body.Children.Add(connectionOptions);
         scan.Click+=async (_,_)=>await Run(()=>Backend().Discover());
-        provider.SelectionChanged+=(_,_)=>deviceRows.Children.Clear();
+        provider.SelectionChanged+=(_,_)=>{ deviceRows.Children.Clear(); QueueRefresh(); };
         body.Children.Add(scan);
         body.Children.Add(status);
         body.Children.Add(deviceRows);
@@ -290,18 +328,20 @@ sealed partial class PanelView
             var c=Choice(edge,["Off","Channel 1","Channel 2","Channel 3"]);
             layout.Children.Add(c); edges.Add(edge.ToLowerInvariant(),c);
         }
+        Card("Active area","\uE7F4");
         AddEdgeMap();
         body.Children.Add(layout);
-        body.Children.Add(enabled);
-        body.Children.Add(repeat);
-        body.Children.Add(Label("Assign an edge to another channel. With rearming off, switching stops after one use."));
-        Card("Active area","\uE7F4");
         AddZonePreview();
+        body.Children.Add(repeat);
+        body.Children.Add(Label("Turn off rearming to switch only once."));
         Card("Timing","\uE916");
         AddRange(delay,"Edge delay"," ms");
+        var timing=body;
+        body=new StackPanel{Spacing=10};
         AddRange(cooldown,"Cooldown"," ms");
         body.Children.Add(knock);
         AddRange(knockTime,"Second touch within"," ms");
+        timing.Children.Add(Details("Advanced timing",body));
         if(!NoSync)AddLink();
         Tab("Settings","\uE713");
         Card("Appearance and shortcuts","\uE790");
@@ -309,8 +349,6 @@ sealed partial class PanelView
         body.Children.Add(theme);
         body.Children.Add(confirm);
         body.Children.Add(hotkeys);
-        Card("Channel names","\uE8AC");
-        foreach(var name in names)body.Children.Add(name);
         Diagnostics();
         body=shortcutsPanel;
         Select(0);
@@ -386,6 +424,7 @@ sealed partial class PanelView
         AppLogger.SetLogLevel(level.SelectedIndex switch {1=>"debug",2=>"none",_=>"normal"});
         Save();
         RefreshLink();
+        connectionOptions.Header=provider.SelectedIndex==0?"Connection · Automatic":$"Connection · {provider.SelectedItem}";
         provider.IsEnabled=!busy;
         for(int i=0;i<3;i++) {
             bool here=i==home.SelectedIndex && IsLogitech;
@@ -394,7 +433,14 @@ sealed partial class PanelView
         var config=Snapshot();
         var active=monitors.Select(m=>config.GetMonitorConfig(m.Id)).Where(m=>m.Enabled)
             .SelectMany(m=>m.Edges.Values).Where(v=>v.HasValue).ToArray();
+        armHint.Text=active.Contains(config.MyChannel)?"Choose a channel other than this computer’s.":"Assign a channel to an edge to get started.";
         enabled.IsEnabled=IsLogitech && active.Length>0 && !active.Contains(config.MyChannel);
+        armHint.Visibility=enabled.IsEnabled?Visibility.Collapsed:Visibility.Visible;
+        setup.Visibility=IsLogitech && !protectSettings && useDisplay.IsOn && monitors.Count>0 &&
+            !maps.Values.Any(m=>m.Edges.Values.Any(v=>v.HasValue))?Visibility.Visible:Visibility.Collapsed;
+        if(firstTarget.SelectedIndex==home.SelectedIndex)firstTarget.SelectedIndex=home.SelectedIndex==0?1:0;
+        setup.Header=monitors.Count>1?$"First edge · {display.SelectedItem}":"Set up your first edge";
+        desktop?.SetActive(enabled.IsOn && enabled.IsEnabled);
         repeat.IsEnabled=enabled.IsEnabled && !busy;
         if(!enabled.IsEnabled) enabled.IsOn=false;
         PaintChannels();
@@ -418,6 +464,7 @@ sealed partial class PanelView
     }
     async Task Run(Func<Task<string>> operation) {
         if(busy || closed)return;
+        refreshGeneration++;
         busy=true;
         try {
             var work=operation();
@@ -434,7 +481,7 @@ sealed partial class PanelView
         if(manual && confirm.IsOn) {
             var ask=new ContentDialog { XamlRoot=Root.XamlRoot,Title=$"Switch to {ChannelName(channel-1)}?",
                 Content="Use the physical channel button to return if needed.",PrimaryButtonText="Switch",CloseButtonText="Cancel",RequestedTheme=Root.RequestedTheme };
-            prompt=true; Stop();
+            prompt=true; Stop(); PaintChannels();
             try { if(await ask.ShowAsync()!=ContentDialogResult.Primary)return; }
             finally {prompt=false;Update();}
             if(closed || busy || !channels[channel-1].IsEnabled)return;

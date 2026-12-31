@@ -40,6 +40,8 @@ sealed class Desktop : IDisposable
     readonly Action changed;
     public Action? DevicesChanged { get; set; }
     readonly Func<int,string> label;
+    public Func<int> Home=()=>-1;
+    public Func<bool> CanToggle=()=>true;
     readonly Func<bool> running;
     readonly Window window;
     readonly Action<int> select;
@@ -59,6 +61,30 @@ sealed class Desktop : IDisposable
         icon=new IconData {size=(uint)Marshal.SizeOf<IconData>(),hwnd=hwnd,id=19,flags=7,message=0x8080,
             icon=ExtractIconW(0,Environment.ProcessPath!,0),tip="Open Lunifier 3",info="",title=""};
         Available=Shell_NotifyIconW(0,ref icon);
+    }
+    [DllImport("user32.dll")] static extern nint CreateIcon(nint instance,int w,int h,byte planes,byte bits,byte[] mask,byte[] colors);
+    nint activeIcon;
+    bool? displayed;
+    public void SetActive(bool active){
+        if(!Available || displayed==active)return;
+        if(active && activeIcon==0){
+            // White check on a green disc, with transparent corners.
+            byte[] pixels=new byte[32*32*4], mask=new byte[128];
+            for(int y=0;y<32;y++)for(int x=0;x<32;x++){
+                int i=(31-y)*32+x;
+                if(Math.Pow(x-15.5,2)+Math.Pow(y-15.5,2)>231){mask[i/8]|=(byte)(128>>(x%8));continue;}
+                bool check=x>=6 && x<=25 && Math.Abs(y-(x<13?x+8:34-x))<3;
+                pixels[4*i]=check?(byte)255:(byte)86;
+                pixels[4*i+1]=check?(byte)255:(byte)136;
+                pixels[4*i+2]=check?(byte)255:(byte)12;
+                pixels[4*i+3]=255;
+            }
+            activeIcon=CreateIcon(0,32,32,1,32,mask,pixels);
+        }
+        var state=icon;
+        if(active && activeIcon!=0)state.icon=activeIcon;
+        state.tip=active?"Lunifier · Edge switching active":"Lunifier · Edge switching off";
+        if(Shell_NotifyIconW(1,ref state))displayed=active;
     }
     public bool Shortcuts(bool enable) {
         foreach(int id in keys) UnregisterHotKey(hwnd,id);
@@ -84,8 +110,10 @@ sealed class Desktop : IDisposable
                         int command;
                         try {
                             AppendMenuW(menu,0,1,"Show Lunifier");
-                            AppendMenuW(menu,0,2,running()?"Stop edge switching":"Start edge switching");
-                            for(int i=0;i<3;i++)AppendMenuW(menu,0,(nuint)(4+i),label(i).Replace("&","&&"));
+                            AppendMenuW(menu,(running()?8u:0u)|(CanToggle()?0u:1u),2,"Edge switching");
+                            AppendMenuW(menu,0x800,0,"");
+                            for(int i=0;i<3;i++)AppendMenuW(menu,Home()==i?9u:0u,(nuint)(4+i),label(i).Replace("&","&&"));
+                            AppendMenuW(menu,0x800,0,"");
                             AppendMenuW(menu,0,3,"Exit");
                             SetForegroundWindow(hwnd);
                             command=TrackPopupMenu(menu,0x102,point.X,point.Y,0,hwnd,0);
@@ -96,7 +124,7 @@ sealed class Desktop : IDisposable
                         }
                         if(command==0)return;
                         if(command==3){window.Close();return;}
-                        if(command==2){select(0);if(running())return;}
+                        if(command==2){select(0);return;}
                     }
                 }
                 window.AppWindow.Show();
@@ -112,6 +140,7 @@ sealed class Desktop : IDisposable
     public void Dispose() {
         Shortcuts(false);
         if(Available)Shell_NotifyIconW(2,ref icon);
+        if(activeIcon!=0)DestroyIcon(activeIcon);
         if(icon.icon>1)DestroyIcon(icon.icon);
         WTSUnRegisterSessionNotification(hwnd);
         RemoveWindowSubclass(hwnd,proc,19);

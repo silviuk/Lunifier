@@ -36,8 +36,15 @@ def check_layout():
                 assert w.stack.get_visible_child_name() == name
                 assert w.split.get_show_sidebar() != w.split.get_collapsed()
                 assert w.get_width() <= width and w.stack.get_width() >= 280
+                if name == "edges":
+                    ok, slider = w.span.compute_bounds(w)
+                    assert ok
+                    for picker in w.edges:
+                        ok, bounds = picker.compute_bounds(w)
+                        assert ok and bounds.get_y()+bounds.get_height() <= slider.get_y()
+                        assert bounds.get_x() >= 0 and bounds.get_x()+bounds.get_width() <= w.get_width()
                 if name == "desk":
-                    for widget in [w.provider, w.home, *w.rows]:
+                    for widget in [w.connections, w.home, *w.rows]:
                         ok, bounds = widget.compute_bounds(w)
                         assert ok and bounds.get_x() >= 0 and bounds.get_x()+bounds.get_width() <= w.get_width()
                 if width == 734 or name == "desk":
@@ -66,6 +73,9 @@ w.names[1].set_text("Office & desk")
 assert w.rows[1].get_title() == "2 · Office & desk"
 w.show_devices(["Test mouse · Bluetooth · Ready", "Test keyboard · Bolt · Ready"])
 assert len(w.device_rows) == 2
+w.show_devices(["Test mouse · Bolt · slot 2 · Ready", "Sleeping · Unifying · slot 3 · No response"])
+assert len(w.device_rows) == 1
+assert w.tray.state[0][1] == "2 · Office & desk"
 w.show_devices([])
 w.repeat.set_active(False)
 for theme in [1,2,0]:
@@ -80,10 +90,26 @@ for i in range(3):
     assert [row.get_activatable() for row in w.rows] == [j != i for j in range(3)]
 from unittest.mock import patch
 with patch("lunifier.desk.ScreenEdgeDetector") as detector:
-    w.edges[0].set_selected(2)
+    assert w.setup.get_visible()
+    w.first_side.set_selected(0)
+    w.first_target.set_selected(1)
+    w.assign_first()
+    assert w.edges[0].get_selected()==2 and not w.enabled.get_active() and not w.setup.get_visible()
+    w.pages["desk"].activate()
     assert w.enabled.get_sensitive()
     w.enabled.set_active(True)
     detector.return_value.start.assert_called_once()
+    assert w.tray.state[2] and w.heading.get_subtitle()=="Active"
+    with patch.object(w.backend(), "discover", return_value="Awake · Bluetooth · Ready") as refresh:
+        w.refresh_devices()
+        while w.refreshing:
+            GLib.MainContext.default().iteration(True)
+        assert w.device_rows[0].get_title()=="Awake" and w.enabled.get_active()
+        refresh.assert_called_once()
+        w.stack.set_visible_child_name("settings")
+        w.refresh_devices()
+        refresh.assert_called_once()
+        w.stack.set_visible_child_name("desk")
     w.ask(w.rows[1], 2)
     assert w.prompt and w.enabled.get_active()
     settle()
@@ -126,7 +152,13 @@ from lunifier.desk import PATH
 assert json.loads(PATH.read_text())["keys"]
 w.keys.set_active(False)
 assert not w.shortcuts
-w.address.set_text("10:23:45:67:89:AB")
+with patch("lunifier.discovery.Search.start"):
+    w.find_peers()
+    w.search.found("10:23:45:67:89:AB", "Desk & laptop", 1, 5, True)
+    w.results[0].emit("activated")
+    assert w.address.get_text() == "10:23:45:67:89:AB" and w.remote.get_selected() == 0
+    assert w.listen.get_active() and not w.link.get_active() and not w.copy.get_active()
+    w.listen.set_active(False)
 w.remote.set_selected(0)
 with patch("lunifier.desk.PairedLink") as factory, patch("lunifier.desk.ScreenEdgeDetector"):
     w.link.set_active(True)

@@ -99,11 +99,15 @@ class Logitech:
                 and d.path.startswith(b"/dev/hidraw") and d.path[11:].isdigit()
                 and (1 <= d.device_index <= 6 if d.is_receiver else d.device_index == 255))
 
+    @staticmethod
+    def describe(d, status):
+        slot = f"slot {d.device_index} · " if d.is_receiver else ""
+        return f"{d.name} · {d.transport.value} · {slot}{status}"
+
     def discover(self):
         with self._lock:
             self._prepared = None
-        return "\n".join(f"{d.name} · {d.transport.value} · " +
-                         ("Ready" if self.ready(d) else "Feature unverified")
+        return "\n".join(self.describe(d, "Ready" if self.ready(d) else "Feature unverified")
                          for d in self.devices()) or "No devices found. Check pairing or reconnect your receiver."
 
     def send(self, channel):
@@ -123,7 +127,7 @@ class Logitech:
         elif groups:
             dispatch(next(iter(groups.values())))
         self.all_sent = bool(devices) and all(s == "Sent" for s in statuses)
-        return "\n".join(f"{d.name} · {s}" for d,s in zip(devices,statuses)) or "No matching devices."
+        return "\n".join(self.describe(d,s) for d,s in zip(devices,statuses)) or "No matching devices."
 
     def _send_one(self, d, channel):
         status = "Skipped (feature unverified)"
@@ -158,7 +162,7 @@ class Solaar(Logitech):
             sent = bool(unique and not getattr(d,"ambiguous_alias",False) and
                         getattr(d,"is_active",False) and self.engine._switch_via_solaar(d,channel,channel-1))
             complete &= sent
-            results.append(f"{d.name} · " + ("Sent" if sent else "Skipped or unavailable"))
+            results.append(self.describe(d, "Sent" if sent else "Skipped or unavailable"))
         self.all_sent = complete
         return "\n".join(results) or "No matching devices. Check Solaar and pairing."
 

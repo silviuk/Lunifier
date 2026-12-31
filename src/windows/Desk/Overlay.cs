@@ -30,7 +30,6 @@ sealed partial class PanelView {
             foreach(var strip in segments.Values)strip.Background=Accent;
             zoneHint.Foreground=Muted;
         });
-        body.Children.Add(zone);
         span.Header="Active length";
         AutomationProperties.SetName(span,"Centered portion of each assigned edge");
         body.Children.Add(span);

@@ -13,6 +13,7 @@ interface IProvider
 sealed class DeviceScan(Func<LogitechDevice[]> scan)
 {
     readonly object gate=new();
+    public SemaphoreSlim Requests {get;}=new(1,1);
     Task<LogitechDevice[]>? pending;
     long started;
     public void Invalidate() { lock(gate) pending=null; }
@@ -51,6 +52,11 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
         return results;
     }
     async Task<string> Request(int? channel) {
+        await scan.Requests.WaitAsync().ConfigureAwait(false);
+        try { return await RequestExclusive(channel).ConfigureAwait(false); }
+        finally { scan.Requests.Release(); }
+    }
+    async Task<string> RequestExclusive(int? channel) {
         AllSent=false;
         var candidates=await scan.Get(true,channel==null).ConfigureAwait(false);
         var devices=candidates.Where(d => d.Vid == HidppEngine.LogitechVid &&

@@ -103,7 +103,7 @@ def test_independent_paths_overlap_but_shared_slots_stay_serial():
         engine._executor = pool
         provider = Logitech(engine)
         provider._send_one = send
-        assert provider.send(2).splitlines() == ["A · Sent","B · Unavailable","C · Sent"]
+        assert provider.send(2).splitlines() == ["A · Bolt · slot 1 · Sent","B · Bolt · slot 2 · Unavailable","C · Bolt · slot 1 · Sent"]
         assert not provider.all_sent
 
 

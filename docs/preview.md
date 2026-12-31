@@ -1,32 +1,34 @@
-# Lunifier 3.0 RC7 for Windows and Linux
+# Lunifier 3.0 RC8 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
-RC7 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
+The dashboard refreshes while visible. Expand **Connection** to override automatic detection or **Advanced timing** to change the cooldown and double-touch settings.
+
+RC8 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
 
 ## Set up two computers
 
 1. Pair the mouse and keyboard with each computer on matching channels. For example, use channel 1 on your laptop and channel 2 on your desktop. Try the physical buttons first so you know how to get back.
-2. On the laptop, set **This computer** to 1. Choose **Check devices**. Wake sleeping devices if needed.
-3. In **Screen edges**, assign the right edge to channel 2 and turn on edge switching. Leave Bluetooth sync off.
+2. On the laptop, set **This computer** to 1. Wake your devices. The dashboard checks them automatically.
+3. On the dashboard, open **Set up your first edge**, choose Right and channel 2, then review the preview. Return to the dashboard to turn on edge switching. Leave Bluetooth sync off.
 4. On the desktop, choose channel 2 for **This computer** and map its left edge to channel 1. Run Lunifier there if you want to switch back using an edge. You can always use the physical channel button instead.
 
 New setups rearm after the pointer returns. With rearming on, a sleeping or unresponsive device no longer turns off edge switching. Check the dashboard for individual device results. Turn off **Rearm after the pointer returns** for a single switch. Upgrades keep your previous setting. Move the pointer away from the edge when you return. The movement guard and cooldown help avoid bouncing straight back. For extra protection, require two touches and move off the edge between them.
 
 Move the slider in **Active area** to see how much of each assigned edge responds. Until you assign a destination, **Preview all four edges** shows a sample on the selected display without enabling switching. Once you assign a destination, the diagram shows just your configured edges. Use **Preview active edges** to show the strips again on your screens. You can change the active area, delay and cooldown. Check your layout again after rearranging screens. Manual switches ask for confirmation by default. Turn off **Confirm manual switches** in Settings if you want to switch immediately. Cancelling leaves edge switching as it was.
 
-Give your computers short names under **Settings → Channel names**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
+Give your computers short names under **Dashboard → Rename channels**. In **Screen edges**, select the display and choose a destination above, below or beside the monitor symbol. After a display change, wake or unlock, check the layout and turn edge switching back on if it paused.
 
 ## Install Lunifier
 
-Close any running copy before starting. RC7 upgrades the 2.2.5 Windows setup or Ubuntu package in place. The Microsoft Store copy is separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version.
+Close any running copy before starting. On Windows, keep the suggested **Lunifier 3** folder to preserve 2.x. Use only one version at a time for edges, shortcuts and Bluetooth sync. Ubuntu packages upgrade in place. The Microsoft Store copy is separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version.
 
 On your first launch of 3.x, Lunifier reads your 2.x settings and leaves the original file alone. It brings over your channels, display layout, edge timing, connection preferences, computer name and compatible startup and appearance settings. Check the layout before turning on screen edges. Bluetooth sync and clipboard sharing stay off until you enable them.
 
-If you’ve already tried 3.x, RC7 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
+If you’ve already tried 3.x, RC8 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
 
-- [**Windows x64 RC7**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.7) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC7 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
-- [**Ubuntu 24.04 and 26.04 RC7**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.7) — In the download folder, run `sudo apt install ./Lunifier-3-rc7-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
+- [**Windows x64 RC8**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.8) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC8 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
+- [**Ubuntu 24.04 and 26.04 RC8**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.8) — In the download folder, run `sudo apt install ./Lunifier-3-rc8-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
 
 ### GNOME Wayland
 
@@ -46,9 +48,9 @@ To import your 2.x layout and timing, open **Settings → Startup** on Windows o
 
 **Bluetooth sync** is optional on Windows, Linux X11 and GNOME Wayland with the extension. Pairing your mouse or keyboard with each computer is separate from pairing the computers with each other. Only pair the computers if you want pointer position or clipboard text to follow a switch.
 
-Enter the other computer’s Bluetooth address and channel on both sides. Use the same port on each, normally 5. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. On arrival, the pointer stays on the display where you moved it. Manual switches leave it in place.
+Select **Find computers** on both within 30 seconds. Wait for each computer to see the other, then select each one. If necessary, enter addresses and matching ports under **Manual setup**. Turn sync on, choose what to share and keep moving the mouse after switching. The local switch runs first. Sync waits for movement at the destination before transferring data. On arrival, the pointer stays on the display where you moved it. Manual switches leave it in place.
 
-Leave **Listen for a Mac** off when connecting Windows and Linux.
+For details, see [desktop setup and discovery](desktop-changes.md).
 
 Text sharing turns off when you disconnect or quit. It accepts plain text up to 4,096 UTF-16 code units and can include passwords. Use it only with a trusted computer. To hide sync entirely, use `--no-btsync`, the Windows setup option or the Linux nosync package.
 

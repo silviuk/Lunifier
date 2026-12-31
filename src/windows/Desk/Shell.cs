@@ -48,6 +48,7 @@ sealed partial class PanelView {
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,VerticalAlignment=VerticalAlignment.Center};
         brand.Children.Add(new Image{Source=new BitmapImage(new Uri("ms-appx:///icon.png")),Width=23,Height=23});
         brand.Children.Add(Title("Lunifier",15));
+        brand.Children.Add(edgeSummary);
         titleBar.Children.Add(brand);
         Root.Children.Add(titleBar);
         Grid.SetRow(shell,1);
@@ -67,6 +68,7 @@ sealed partial class PanelView {
             Root.Background=Brush(Dark?0x19191cu:0xededf1u);
             panel.Background=Brush(Dark?0x202023u:0xf5f5f7u);
             panel.BorderBrush=Stroke;
+            armHint.Foreground=Muted;
             tip.Foreground=Muted;
             status.Foreground=Muted;
         });
@@ -102,6 +104,7 @@ sealed partial class PanelView {
     void Resize() {
         // Let the rail grow gradually so expanding labels never displaces the page.
         double width=Root.ActualWidth;
+        if(tiles.Count==3)PaintChannels();
         double railWidth=Math.Clamp(width-500,60,172);
         shell.ColumnDefinitions[0].Width=new GridLength(railWidth);
         foreach(var tab in tabs)tab.text.Visibility=railWidth<126?Visibility.Collapsed:Visibility.Visible;
@@ -157,6 +160,8 @@ sealed partial class PanelView {
         if(activeTab!=index)ClearPreview();
         if(activeTab!=index)tip.Text=string.Empty;
         activeTab=index;
+        if(index==0)QueueRefresh();
+        if(!NoSync && index==2 && !Testing)RefreshAddress();
         foreach(var t in tabs)t.content.Visibility=t.content==tabs[index].content?Visibility.Visible:Visibility.Collapsed;
         tip.Visibility=index==0?Visibility.Collapsed:Visibility.Visible;
         PaintTabs();
@@ -201,56 +206,108 @@ sealed partial class PanelView {
             tiles[i].label.Text=labels[i];
             AutomationProperties.SetName(channels[i],labels[i]);
         }
-        foreach(var c in edges.Values.Append(home).Append(remote)){
+        foreach(var c in edges.Values.Append(home).Append(remote).Append(firstTarget)){
             int index=c.SelectedIndex;
-            c.ItemsSource=c==home || c==remote ? labels : new[]{"Off"}.Concat(labels).ToArray();
+            c.ItemsSource=c==home || c==remote || c==firstTarget ? labels : new[]{"Off"}.Concat(labels).ToArray();
             c.SelectedIndex=index;
         }
         loading=old;
         PaintChannels();
     }
+    static Expander Details(string title,params FrameworkElement[] fields){
+        var stack=new StackPanel{Spacing=10};
+        foreach(var field in fields)stack.Children.Add(field);
+        return new Expander{Header=title,Content=stack,HorizontalAlignment=HorizontalAlignment.Stretch,
+            HorizontalContentAlignment=HorizontalAlignment.Stretch};
+    }
+    readonly ComboBox firstSide=Choice("Screen edge",["Left","Right","Top","Bottom"]);
+    readonly ComboBox firstTarget=Choice("Switch to",["Channel 1","Channel 2","Channel 3"]);
+    Expander setup=null!,connectionOptions=null!;
+    void AddSetup(){
+        firstSide.SelectedIndex=1;
+        firstTarget.SelectedIndex=1;
+        setup=Details("Set up your first edge",firstSide,firstTarget,ActionButton("Assign and review",AssignFirst));
+        firstTarget.SelectionChanged+=(_,_)=>{
+            if(!loading && firstTarget.SelectedIndex==home.SelectedIndex)
+                firstTarget.SelectedIndex=home.SelectedIndex==0?1:0;
+        };
+        body.Children.Add(setup);
+    }
+    void AssignFirst(){
+        if(firstTarget.SelectedIndex<0 || firstTarget.SelectedIndex==home.SelectedIndex || !useDisplay.IsOn)return;
+        var box=edges[((string)firstSide.SelectedItem).ToLowerInvariant()];
+        if(box.SelectedIndex!=0)return;
+        box.SelectedIndex=firstTarget.SelectedIndex+1;
+        Select(1);
+    }
     void ShowResults(string message) {
         deviceRows.Children.Clear();
         var lines=message.Split('\n');
         if(!IsLogitech || lines.Any(line=>!line.Contains(" · "))) {status.Text=message;return;}
-        status.Text=lines.Any(line=>line.EndsWith("Sent"))?"Last switch request":"Device status";
         foreach(var line in lines){
-            var parts=line.Split(" · ",2);
-            var row=new StackPanel{Spacing=3};
-            row.Children.Add(Title(parts[0],14));
-            row.Children.Add(Label(parts[1]));
+            var parts=line.Split(" · ");
+            if(parts[^1] is not ("Ready" or "Sent")){
+                Lunifier.Windows.Core.AppLogger.Log("Devices",line);
+                continue;
+            }
+            var row=new Grid{ColumnSpacing=12};
+            row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+            row.ColumnDefinitions.Add(new());
+            row.ColumnDefinitions.Add(new(){Width=GridLength.Auto});
+            var kind=parts.Length>2?parts[1]:"";
+            FrameworkElement symbol=kind is "Bolt" or "Unifying" or "Bluetooth"
+                ?new Image{Width=24,Height=24,Source=new SvgImageSource(new Uri($"ms-appx:///marks/{kind.ToLowerInvariant()}.svg"))}
+                :Icon("\uE772",20);
+            ToolTipService.SetToolTip(symbol,kind);
+            AutomationProperties.SetName(symbol,kind);
+            row.Children.Add(symbol);
+            var name=System.Text.RegularExpressions.Regex.Replace(parts[0],@"(?i)\s*\(?(?:receiver )?slot \d+\)?$","").Trim();
+            var title=Title(name=="Receiver Device"?"Logitech device":name,14);
+            title.VerticalAlignment=VerticalAlignment.Center;
+            Grid.SetColumn(title,1);
+            row.Children.Add(title);
+            if(parts.Length>3 && parts[2].StartsWith("slot ")){
+                var key=new Border{Child=Title(parts[2][5..],14),Padding=new Thickness(9,3,9,3),
+                    CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=Muted};
+                ToolTipService.SetToolTip(key,parts[2]);
+                AutomationProperties.SetName(key,parts[2]);
+                Grid.SetColumn(key,2);
+                row.Children.Add(key);
+            }
             deviceRows.Children.Add(row);
         }
+        status.Text=deviceRows.Children.Count==0?"No devices responded. Wake them and try again. See Diagnostics for details.":
+            deviceRows.Children.Count!=lines.Length?"Some devices didn’t respond. See Diagnostics for details.":
+            lines.Any(line=>line.EndsWith("Sent"))?"Switch requested":"Ready";
     }
     void AddEdgeMap() {
         for(int i=0;i<3;i++){
-            layout.ColumnDefinitions.Add(new(){Width=i==1 ? new GridLength(34) : new GridLength(1,GridUnitType.Star)});
+            layout.ColumnDefinitions.Add(new());
             layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
         }
-        var screen=Icon("\uE7F4",28);
-        Grid.SetRow(screen,1);
-        Grid.SetColumn(screen,1);
-        layout.Children.Add(screen);
-        bool? stacked=null;
-        void ArrangeEdges(bool narrow){
-            if(stacked==narrow)return;
-            stacked=narrow;
-            if(narrow)layout.RowDefinitions.Add(new(){Height=GridLength.Auto});
-            else if(layout.RowDefinitions.Count>3)layout.RowDefinitions.RemoveAt(3);
-            screen.Visibility=narrow?Visibility.Collapsed:Visibility.Visible;
-            int row=0;
-            foreach(var side in new[]{"top","left","right","bottom"}){
-                var box=edges[side];
+        layout.Children.Add(zone);
+        Grid.SetRow(zone,1);
+        zone.VerticalAlignment=VerticalAlignment.Center;
+        void ArrangeEdges(double width){
+            bool compact=width<480;
+            layout.ColumnDefinitions[1].Width=compact?new GridLength(0):new GridLength(212);
+            layout.ColumnSpacing=compact?0:12;
+            Grid.SetColumn(zone,compact?0:1);
+            Grid.SetColumnSpan(zone,compact?3:1);
+            foreach(var (side,box) in edges){
                 bool middle=side=="left" || side=="right";
-                Grid.SetRow(box,narrow?row++:middle?1:side=="top"?0:2);
-                Grid.SetColumn(box,!narrow && side=="right"?2:0);
-                Grid.SetColumnSpan(box,!narrow && middle?1:3);
-                box.MaxWidth=narrow || middle?double.PositiveInfinity:210;
+                Grid.SetColumn(box,middle && side=="right"?2:0);
+                Grid.SetColumnSpan(box,middle || compact?1:3);
+                Grid.SetRow(box,compact?(side is "left" or "top"?0:2):middle?1:side=="top"?0:2);
+                if(compact && !middle)Grid.SetColumn(box,side=="top"?2:0);
+                box.HorizontalAlignment=compact || !middle?HorizontalAlignment.Center:
+                    side=="left"?HorizontalAlignment.Right:HorizontalAlignment.Left;
+                box.Width=compact?Math.Clamp(width/2-6,92,146):Math.Clamp((width-236)/2,112,162);
+                box.VerticalAlignment=VerticalAlignment.Center;
             }
         }
-        ArrangeEdges(false);
-        layout.SizeChanged+=(_,e)=>ArrangeEdges(e.NewSize.Width<330);
-        paint.Add(()=>screen.Foreground=Accent);
+        ArrangeEdges(480);
+        layout.SizeChanged+=(_,e)=>ArrangeEdges(e.NewSize.Width);
     }
     void AddChannel(int i) {
         var button=new Button{HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch,
@@ -281,7 +338,9 @@ sealed partial class PanelView {
             t.detail.Text=local?"This computer":"Switch →";
             AutomationProperties.SetName(channels[i],$"{ChannelName(i)}, {t.detail.Text}");
         }
-        edgeSummary.Text=enabled.IsOn?"Edge switching is on":"Edge switching is off";
+        edgeSummary.Text=enabled.IsOn?(busy||prompt?"• Paused":"● Active"):"○ Off";
+        ToolTipService.SetToolTip(enabled,enabled.IsEnabled?"Switch at the screen edge":"Choose a different channel under Screen edges.");
+        if(Root.ActualWidth>=500)edgeSummary.Text="Edge switching  "+edgeSummary.Text;
         edgeSummary.Foreground=enabled.IsOn?Accent:Muted;
     }
     void AddRange(Slider slider,string title,string suffix) {
@@ -313,12 +372,13 @@ sealed partial class PanelView {
                     }
                     if(x+page.ActualWidth>width+1 || x<0)
                         throw new Exception($"Page clipped at {width}: {x}+{page.ActualWidth}");
-                    if(i==1 && edges.Values.Any(box=>box.ActualWidth<118 || box.TransformToVisual(Root).TransformPoint(new()).X+box.ActualWidth>width))
+                    if(i==0 && Math.Abs(connectionOptions.ActualWidth-deviceRows.ActualWidth)>2)throw new Exception($"Width cap {provider.ActualWidth} vs {deviceRows.ActualWidth}");
+                    if(i==1 && edges.Values.Any(box=>box.ActualWidth<90 || box.TransformToVisual(Root).TransformPoint(new()).X+box.ActualWidth>width))
                         throw new Exception($"Edge selector overflow at {width}");
                     if(Root.ActualTheme!=(ElementTheme)mode || scroll.ScrollableWidth>1 || tabs[i].content.ActualWidth<100 ||
                         tabs[i].content.ActualWidth>scroll.ActualWidth+1)
                         throw new Exception($"Width {width} {tabs[i].text.Text} {scroll.ScrollableWidth} {tabs[i].content.ActualWidth}/{scroll.ActualWidth}");
-                    if(i==0 && new FrameworkElement[]{provider, home}.Any(c=>c.ActualWidth<100 || c.TransformToVisual(Root).TransformPoint(new()).X+c.ActualWidth>width))
+                    if(i==0 && new FrameworkElement[]{connectionOptions, home}.Any(c=>c.ActualWidth<100 || c.TransformToVisual(Root).TransformPoint(new()).X+c.ActualWidth>width))
                         throw new Exception("Dropdown overflow");
                     if(i==0 && (channels[2].ActualWidth<80 || channels[2].TransformToVisual(Root).TransformPoint(new()).X+channels[2].ActualWidth>width))
                         throw new Exception("Channel overflow");

@@ -1,6 +1,10 @@
 ; Inno Setup Script for Lunifier Native
 #ifndef MyAppName
+#ifdef Preview3
+#define MyAppName "Lunifier 3"
+#else
 #define MyAppName "Lunifier"
+#endif
 #endif
 #ifndef MyAppVersion
 #define MyAppVersion "2.2.5"
@@ -16,7 +20,13 @@
 #endif
 
 [Setup]
+#ifdef Preview3
+AppId={code:InstallIdentity}
+UsePreviousLanguage=no
+UsePreviousPrivileges=no
+#else
 AppId={{6B5A137D-D980-4D5E-A430-8C846FA6A512}
+#endif
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
@@ -39,7 +49,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog commandline
+#ifdef Preview3
+DisableDirPage=no
+#else
 DisableDirPage=auto
+#endif
 DisableProgramGroupPage=auto
 SetupIconFile=..\src\windows\Lunifier.Windows\Resources\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
@@ -57,12 +71,12 @@ Name: "startupicon"; Description: "Start Lunifier automatically when Windows sta
 
 [Files]
 #ifdef Preview3
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "*.pdb,ui-*.png,smoke-error.txt"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "no-btsync"; DestDir: "{app}"; Tasks: nosync; Flags: ignoreversion
 [InstallDelete]
 Type: files; Name: "{app}\no-btsync"
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Lunifier"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "Lunifier3"; Flags: uninsdeletevalue
 #else
 Source: "{#SourceDir}\Lunifier.exe"; DestDir: "{app}"; Flags: ignoreversion
 #endif
@@ -85,24 +99,37 @@ var
 #ifdef Preview3
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+  LegacyId = '{6B5A137D-D980-4D5E-A430-8C846FA6A512}';
+  NewId = '{165567E8-1E4F-4623-B60D-87A58F2852F2}';
+  UninstallRoot = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+
+function InstallIdentity(Param: String): String;
+var
+  Version: String;
+begin
+  Result := NewId;
+  { RC5 through RC7 used the stable AppId. Keep upgrading those in place. }
+  if not RegKeyExists(HKA, UninstallRoot + NewId + '_is1') and
+     RegQueryStringValue(HKA, UninstallRoot + LegacyId + '_is1', 'DisplayVersion', Version) and
+     (Copy(Version, 1, 2) = '3.') then
+    Result := LegacyId;
+end;
+
 procedure CurStepChanged(Step: TSetupStep);
 var
-  Link, Command, Previous: String;
-  FromPreview, FromStable, FromShortcut: Boolean;
+  Previous, Command: String;
+  OldRC: Boolean;
 begin
   if Step <> ssPostInstall then Exit;
-  Link := ExpandConstant('{userstartup}\Lunifier.lnk');
-  FromShortcut := FileExists(Link);
-  FromPreview := RegValueExists(HKCU, RunKey, 'Lunifier3Preview');
-  FromStable := RegQueryStringValue(HKCU, RunKey, 'Lunifier', Previous);
-  if not (FromShortcut or FromPreview or FromStable) then Exit;
   Command := ExpandConstant('"{app}\Lunifier.exe"');
-  if FromShortcut or (Pos('--minimized', Previous) > 0) then
-    Command := Command + ' --minimized';
-  if RegWriteStringValue(HKCU, RunKey, 'Lunifier', Command) then
+  OldRC := RegQueryStringValue(HKCU, RunKey, 'Lunifier', Previous) and
+           (Pos(Lowercase(Command), Lowercase(Previous)) = 1);
+  if not (OldRC or RegValueExists(HKCU, RunKey, 'Lunifier3Preview')) then Exit;
+  if OldRC and (Pos('--minimized', Previous) > 0) then Command := Command + ' --minimized';
+  if RegWriteStringValue(HKCU, RunKey, 'Lunifier3', Command) then
   begin
-    if FromPreview then RegDeleteValue(HKCU, RunKey, 'Lunifier3Preview');
-    if FromShortcut then DeleteFile(Link);
+    RegDeleteValue(HKCU, RunKey, 'Lunifier3Preview');
+    if OldRC then RegDeleteValue(HKCU, RunKey, 'Lunifier');
   end;
 end;
 #endif
@@ -157,6 +184,9 @@ function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoType
   MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
 begin
   Result := MemoDirInfo + NewLine + MemoGroupInfo + NewLine + MemoTasksInfo;
+#ifdef Preview3
+  Result := Result + NewLine + 'You can keep Lunifier 2 installed. Enable edge switching and global shortcuts in only one version at a time.';
+#endif
   if not DesktopInstalled then
     Result := Result + NewLine + 'Setup will download and install .NET 10 Desktop Runtime (x64) from Microsoft. Windows may ask for administrator approval.';
 end;
@@ -167,6 +197,14 @@ var
   Params, FileName: String;
 begin
   Result := '';
+#ifdef Preview3
+  if FileExists(ExpandConstant('{app}\Lunifier.exe')) and
+     not FileExists(ExpandConstant('{app}\Lunifier.pri')) then
+  begin
+    Result := 'Choose a separate folder for Lunifier 3 to keep your existing installation.';
+    Exit;
+  end;
+#endif
 #ifndef TestRuntimeDownload
   if DesktopInstalled then
   begin

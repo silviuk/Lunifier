@@ -15,7 +15,7 @@ sealed partial class PanelView {
     readonly TextBox address = new() { Header="Other computer’s Bluetooth address", PlaceholderText="10:23:45:67:89:AB", MaxLength=17 };
     readonly ComboBox remote = Choice("Other computer",["Channel 1","Channel 2","Channel 3"]);
     readonly ToggleSwitch linkToggle = new() { Header="Sync pointer or text" };
-    readonly ToggleSwitch listen=new(){Header="Listen for a Mac"};
+    readonly ToggleSwitch listen=new(){Header="Other computer is a Mac"};
     readonly ToggleSwitch copy = new() { Header="Share plain text after switching" };
     readonly TextBlock connection = Label("");
     static string Normalize(string mac)=>mac.Trim().Replace('-',':').ToUpperInvariant();
@@ -32,7 +32,14 @@ sealed partial class PanelView {
             if(channel==0){if(enabled.IsEnabled && !busy)enabled.IsOn=!enabled.IsOn;}
             else await Switch(channel,true);
         },()=>enabled.IsOn,RefreshDisplays,ChannelName);
-        desktop.DevicesChanged=scanDevices.Invalidate;
+        desktop.Home=()=>home.SelectedIndex;
+        desktop.CanToggle=()=>enabled.IsEnabled && !busy;
+        desktop.DevicesChanged=()=>{scanDevices.Invalidate();Root.DispatcherQueue.TryEnqueue(QueueRefresh);};
+        window.Activated+=(_,_)=>QueueRefresh();
+        foreground=()=>window.AppWindow.IsVisible && window.AppWindow.Presenter is not
+            Microsoft.UI.Windowing.OverlappedPresenter{State:Microsoft.UI.Windowing.OverlappedPresenterState.Minimized};
+        refreshTimer.Tick+=async (_,_)=>await RefreshDevices();
+        QueueRefresh();
         hotkeys.Toggled+=(_,_)=>{
             if(!desktop.Shortcuts(hotkeys.IsOn)) {
                 hotkeys.IsOn=false;
@@ -49,15 +56,50 @@ sealed partial class PanelView {
         body.Children.Add(hide);
     }
 
+    readonly DispatcherTimer refreshTimer=new();
+    Func<bool> foreground=()=>false;
+    int refreshGeneration;
+    bool refreshing;
+    void QueueRefresh(){
+        if(closed || Testing || desktop==null)return;
+        refreshGeneration++;
+        refreshTimer.Stop();
+        refreshTimer.Interval=TimeSpan.FromMilliseconds(750);
+        refreshTimer.Start();
+    }
+    async Task RefreshDevices(){
+        refreshTimer.Interval=TimeSpan.FromSeconds(12);
+        if(closed || refreshing || busy || prompt || activeTab!=0 || !foreground() || Backend() is not Logitech backend)return;
+        refreshing=true;
+        int generation=refreshGeneration;
+        try{
+            var results=await backend.Discover();
+            if(generation!=refreshGeneration || closed || busy || prompt || activeTab!=0 || !foreground())return;
+            var previous=status.Text;
+            ShowResults(results);
+            if(previous.StartsWith("Imported") || previous.StartsWith("Couldn’t") || protectSettings)status.Text=previous;
+        }catch(Exception ex){AppLogger.LogDebug("Devices",ex.Message);}
+        finally{refreshing=false;}
+    }
+
     void AddLink() {
         Tab("Bluetooth sync","\uE702");
         Card("Optional sync","\uE895");
-        body.Children.Add(Label("Switching works without sync. For pointer position or text, pair both computers in Bluetooth settings. Enter the other computer’s address and channel on each. Keep moving the mouse after switching."));
+        body.Children.Add(Label("Pair both computers in Bluetooth settings, then choose Find computers on both. Only paired computers running a search appear here."));
+        find.Click+=(_,_)=>FindPeers();
+        body.Children.Add(find);
+        body.Children.Add(discovery);
+        body.Children.Add(nearby);
         remote.SelectedIndex=1;
-        body.Children.Add(address);
         body.Children.Add(remote);
-        body.Children.Add(port);
-        body.Children.Add(listen);
+        localAddress.IsTextSelectionEnabled=true;
+        body.Children.Add(localAddress);
+        var manual=new StackPanel{Spacing=10};
+        manual.Children.Add(address);
+        manual.Children.Add(port);
+        manual.Children.Add(listen);
+        manual.Children.Add(Label("A Mac always starts the connection. For other computers, Lunifier chooses automatically."));
+        body.Children.Add(new Expander{Header="Manual setup",Content=manual,HorizontalAlignment=HorizontalAlignment.Stretch,HorizontalContentAlignment=HorizontalAlignment.Stretch});
         listen.Toggled+=(_,_)=>Save();
         Card("Sharing","\uE8C8");
         body.Children.Add(linkToggle);
@@ -65,21 +107,16 @@ sealed partial class PanelView {
         body.Children.Add(connection);
         body.Children.Add(copy);
         body.Children.Add(Label("Text sharing can include passwords. Only use it with a trusted computer. Text sharing turns off when you disconnect."));
-        var localLabel=Label("Show this computer’s Bluetooth address");
-        var local=new Button {Content=localLabel};
-        local.Click+=async (_,_)=>{
-            try {
-                var radio=await Windows.Devices.Bluetooth.BluetoothAdapter.GetDefaultAsync();
-                localLabel.Text=radio==null ? "No Bluetooth adapter found" : BluetoothEndPoint.FormatMac(radio.BluetoothAddress);
-            } catch {localLabel.Text="Check Bluetooth settings for this address.";}
-        };
-        body.Children.Add(local);
         address.TextChanged+=(_,_)=>Update();
         remote.SelectionChanged+=(_,_)=>Update();
         linkToggle.Toggled+=(_,_)=>Update();
         copy.Toggled+=(_,_)=>share=copy.IsOn;
     }
 
+    async void RefreshAddress(){
+        var mac=await LocalAddress();
+        if(!closed)localAddress.Text=ValidPeer(mac)?"This computer · "+mac:"Bluetooth address unavailable";
+    }
     void Disconnect() {
         var old=peer;
         peer=null;
@@ -91,6 +128,8 @@ sealed partial class PanelView {
     }
     public void Close() {
         closed=true;
+        refreshTimer.Stop();
+        StopSearch();
         ClearPreview();
         AppLogger.LogReceived-=Log;
         Stop();
@@ -102,12 +141,14 @@ sealed partial class PanelView {
         linkToggle.IsEnabled=valid && !Testing;
         if(!valid)linkToggle.IsOn=false;
         bool active=linkToggle.IsOn && linkToggle.IsEnabled;
-        address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
+        if(active)StopSearch();
+        nearby.Visibility=active?Visibility.Collapsed:Visibility.Visible;
+        find.IsEnabled=address.IsEnabled=remote.IsEnabled=home.IsEnabled=!active;
         listen.IsEnabled=port.IsEnabled=host.IsEnabled=!active;
         copy.IsEnabled=active && peer?.IsConnected==true;
         if(!active) {
             Disconnect();
-            connection.Text=valid ? "Ready to connect" : "Choose Logitech, a paired address and two different channels.";
+            connection.Text=valid ? $"Ready to connect · {Normalize(address.Text)}" : "Choose a paired computer and two different channels.";
             return;
         }
         if(peer!=null)return;

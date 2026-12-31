@@ -110,6 +110,7 @@ DBUSMENU_XML = """
 def _find_best_icon_file() -> Optional[str]:
     pkg_dir = os.path.dirname(os.path.abspath(__file__))
     candidates = [
+        "/usr/share/icons/hicolor/scalable/apps/lunifier.svg",
         # System installed icons
         "/usr/share/icons/hicolor/32x32/apps/lunifier.png",
         "/usr/share/icons/hicolor/24x24/apps/lunifier.png",
@@ -159,7 +160,7 @@ def _pixbuf_to_argb(pb) -> Tuple[int, int, bytes]:
     return (w, h, bytes(argb))
 
 
-def _generate_icon_pixmaps() -> GLib.Variant:
+def _generate_icon_pixmaps(active=False) -> GLib.Variant:
     if GdkPixbuf is None:
         return GLib.Variant("a(iiay)", [])
 
@@ -169,11 +170,20 @@ def _generate_icon_pixmaps() -> GLib.Variant:
 
     pixmaps = []
     try:
-        base_pb = GdkPixbuf.Pixbuf.new_from_file(icon_path)
+        base_pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(icon_path, 64, 64, True)
         for sz in (16, 22, 24, 32, 48):
             scaled = base_pb.scale_simple(sz, sz, GdkPixbuf.InterpType.BILINEAR)
             if scaled:
-                pixmaps.append(_pixbuf_to_argb(scaled))
+                w,h,data = _pixbuf_to_argb(scaled)
+                if active:
+                    data = bytearray(data)
+                    for y in range(h):
+                        for x in range(w):
+                            radius = (x/w-.76)**2 + (y/h-.76)**2
+                            if radius <= .052:
+                                i = 4*(y*w+x)
+                                data[i:i+4] = bytes([255,44,201,101] if radius<.035 else [255,26,28,30])
+                pixmaps.append((w,h,bytes(data)))
     except Exception as ex:
         log("Tray", f"Error generating icon pixmaps from '{icon_path}': {ex}")
 
@@ -210,6 +220,9 @@ def _determine_icon_name() -> str:
 class LunifierTray:
     def __init__(self, on_show: Callable[[], None], on_quit: Callable[[], None], on_channel=None):
         self.registered = False
+        self.toggle = None
+        self.state = (["Channel 1", "Channel 2", "Channel 3"], 0, False, False)
+        self.revision = 1
         self.on_channel = on_channel
         self.on_show = on_show
         self.on_quit = on_quit
@@ -220,6 +233,7 @@ class LunifierTray:
 
         self.icon_name = _determine_icon_name()
         self.pixmaps_variant = _generate_icon_pixmaps()
+        self.active_pixmaps = _generate_icon_pixmaps(True)
         log("Tray", f"Initialized tray icon: name='{self.icon_name}', pixmaps={self.pixmaps_variant.n_children()}")
 
         self._init_sni()
@@ -318,9 +332,9 @@ class LunifierTray:
         elif prop_name == "WindowId":
             return GLib.Variant("u", 0)
         elif prop_name == "IconName":
-            return GLib.Variant("s", self.icon_name)
+            return GLib.Variant("s", "" if self.state[2] and self.active_pixmaps.n_children() else self.icon_name)
         elif prop_name == "IconPixmap":
-            return self.pixmaps_variant
+            return self.active_pixmaps if self.state[2] else self.pixmaps_variant
         elif prop_name == "OverlayIconName":
             return GLib.Variant("s", "")
         elif prop_name == "OverlayIconPixmap":
@@ -334,24 +348,48 @@ class LunifierTray:
         elif prop_name == "IconThemePath":
             return GLib.Variant("s", "")
         elif prop_name == "ToolTip":
-            return GLib.Variant("(sa(iiay)ss)", ("lunifier", [], "Lunifier", "Seamless Logitech Easy-Switch Flow"))
+            return GLib.Variant("(sa(iiay)ss)", ("lunifier", [], "Lunifier", "Edge switching active" if self.state[2] else "Edge switching off"))
         elif prop_name == "Menu":
             return GLib.Variant("o", "/MenuBar")
         elif prop_name == "ItemIsMenu":
             return GLib.Variant("b", False)
         return None
 
+    def refresh(self, names, home, active, allowed):
+        state = (names, home, active, allowed)
+        if self.state == state:
+            return
+        changed = active != self.state[2]
+        self.state = state
+        self.revision += 1
+        if self.connection and self.menu_reg_id and not self.connection.is_closed():
+            if changed:
+                for signal in ("NewIcon", "NewToolTip"):
+                    self.connection.emit_signal(None, "/StatusNotifierItem", "org.kde.StatusNotifierItem", signal, None)
+            self.connection.emit_signal(None, "/MenuBar", "com.canonical.dbusmenu", "LayoutUpdated",
+                                        GLib.Variant("(ui)", (self.revision, 0)))
+
     def _handle_menu_method_call(self, conn, sender, path, iface, method, params, invocation):
         labels = {1:"Show Lunifier"}
         if self.on_channel:
-            labels.update({i+2:f"Channel {i}" for i in range(1,4)})
+            labels.update({6:"Edge switching",7:""})
+            labels.update({i+3:name.replace("_","__") for i,name in enumerate(self.state[0])})
+            labels[8] = ""
         labels[2] = "Quit Lunifier"
         def props(i):
-            return {"label": GLib.Variant("s", labels[i]), "type": GLib.Variant("s","standard")}
+            if i in (7,8):
+                return {"type":GLib.Variant("s","separator")}
+            properties = {"label":GLib.Variant("s",labels[i]), "type":GLib.Variant("s","standard")}
+            if i == 6 or 3 <= i <= 5:
+                _, home, active, allowed = self.state
+                properties.update({"toggle-type":GLib.Variant("s","checkmark" if i==6 else "radio"),
+                                   "toggle-state":GLib.Variant("i",int(active if i==6 else home==i-2)),
+                                   "enabled":GLib.Variant("b",allowed if i==6 else home!=i-2)})
+            return properties
         if method == "GetLayout":
             children = [GLib.Variant("(ia{sv}av)", (i,props(i),[])) for i in labels]
             root = (0, {"children-display": GLib.Variant("s", "submenu")}, children)
-            invocation.return_value(GLib.Variant("(u(ia{sv}av))", (1, root)))
+            invocation.return_value(GLib.Variant("(u(ia{sv}av))", (self.revision, root)))
         elif method == "GetGroupProperties":
             ids, _ = params.unpack()
             result = [(i, props(i)) for i in (ids or labels) if i in labels]
@@ -369,6 +407,8 @@ class LunifierTray:
             if event_id == "clicked":
                 if item_id == 1:
                     GLib.idle_add(self.on_show)
+                elif item_id == 6 and self.toggle:
+                    GLib.idle_add(self.toggle)
                 elif self.on_channel and 3 <= item_id <= 5:
                     GLib.idle_add(self.on_channel, item_id-2)
                 elif item_id == 2:
