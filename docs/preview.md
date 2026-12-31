@@ -1,4 +1,4 @@
-# Lunifier 3.0 RC4 for Windows and Linux
+# Lunifier 3.0 RC5 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -17,14 +17,14 @@ Give your computers short names under **Settings → Channel names**. In **Scree
 
 ## Install Lunifier
 
-Close any running copy before starting. Lunifier uses the 3.x preview settings and keeps your 2.x settings separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
+Close any running copy before starting. RC5 upgrades the 2.2.5 Windows setup or Ubuntu package in place. The Microsoft Store copy is separate. It keeps your 3.x settings and leaves your 2.x settings available under **Settings → Import 2.x layout and timing**. Review your displays before enabling edges. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
 
-- [**Windows x64 RC4**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.4) — Run the setup file. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier3.exe`.
-- [**Ubuntu 24.04 RC4**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.4) — In the download folder, run `sudo apt install ./Lunifier-3-rc4-standard.deb` and launch `lunifier3`. If you want to leave out the sync page, choose the nosync package instead. Both packages use the same application ID, so install just one.
+- [**Windows x64 RC5**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.5) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC5 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
+- [**Ubuntu 24.04 and 26.04 RC5**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.5) — In the download folder, run `sudo apt install ./Lunifier-3-rc5-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
 
 ### GNOME Wayland
 
-Both Ubuntu packages include a small GNOME Shell extension. Sign out and back in after installing, then enable **Lunifier** in Extensions or run `gnome-extensions enable lunifier@silviuk.github.io`. Open `lunifier3`, choose an edge and try **Preview active edges**. You can also enable Ctrl+Alt+1, 2 and 3. If you use the tarball, install the separate extension ZIP first with `gnome-extensions install lunifier@silviuk.github.io.zip`.
+Both Ubuntu packages include a small GNOME Shell extension. Sign out and back in after installing, then enable **Lunifier** in Extensions or run `gnome-extensions enable lunifier@silviuk.github.io`. Open `lunifier`, choose an edge and try **Preview active edges**. You can also enable Ctrl+Alt+1, 2 and 3. If you use the tarball, install the separate extension ZIP first with `gnome-extensions install lunifier@silviuk.github.io.zip`.
 
 If you want edges ready at sign-in, choose **Launch at sign-in** and **Enable configured edges on launch**. Lunifier waits up to ten seconds for the extension. If you enable the extension later or change displays, check your layout and turn edges on again.
 
@@ -32,7 +32,7 @@ To share clipboard text, install the standard package and make sure GNOME has lo
 
 Connect the computers under **Bluetooth sync**, then turn on **Share plain text after switching** on both. Choose **Allow** in GNOME only when you just requested sharing. You can cancel and still switch devices and align the pointer. The extension skips oversized text and clipboard formats marked as sensitive. Some password managers copy ordinary text, so turn sharing off before copying secrets.
 
-We tested GNOME Shell 46 in a virtual Wayland session. Later GNOME versions still need checks. Without the extension or on another Wayland desktop, use the channel buttons. X11 works without the extension.
+We tested GNOME Shell 46 and 50.1 with two virtual Wayland displays. Without the extension or on another Wayland desktop, use the channel buttons. X11 works without the extension.
 
 ## Optional extras
 
