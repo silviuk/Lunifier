@@ -406,15 +406,22 @@ struct DeskView: View {
         guard let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }),
               let view = window.contentView else { exit(2) }
         let output = URL(fileURLWithPath: folder, isDirectory: true)
+        let expected: NSAppearance.Name = output.lastPathComponent == "DarkAqua" ? .darkAqua : .aqua
         for width in [880, 600] {
             window.setContentSize(NSSize(width: CGFloat(width), height: 660))
             for item in Pane.visible {
                 selection = item
                 try? await Task.sleep(for: .milliseconds(500))
                 view.layoutSubtreeIfNeeded()
+                guard view.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == expected else {
+                    print("Unexpected appearance", view.effectiveAppearance.name)
+                    exit(6)
+                }
                 guard pane == item, view.bounds.width >= 530,
                       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(3) }
-                view.cacheDisplay(in: view.bounds, to: bitmap)
+                view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                    view.cacheDisplay(in: view.bounds, to: bitmap)
+                }
                 guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(4) }
                 do {
                     try png.write(to: output.appendingPathComponent("\(item)-\(width).png"))
