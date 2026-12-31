@@ -14,7 +14,7 @@ const app = 'io.github.silviuk.Lunifier.Preview';
 const path = '/io/github/silviuk/Lunifier/Edges';
 const iface = app + '.Edges';
 const xml = '<node><interface name="' + iface + '">' +
-    '<method name="Configure"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
+    '<method name="Configure17"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
     '<method name="Sharing"><arg type="b" direction="in"/><arg type="b" direction="out"/></method>' +
     '<method name="ReadText"><arg type="s" direction="out"/></method>' +
     '<method name="WriteText"><arg type="s" direction="in"/><arg type="b" direction="out"/></method>' +
@@ -40,7 +40,7 @@ export default class Lunifier extends Extension {
         });
     }
 
-    ConfigureAsync([raw], invocation) {
+    Configure17Async([raw], invocation) {
         if (!this._owner || invocation.get_sender() !== this._owner || raw.length > 32768) {
             invocation.return_dbus_error(iface + '.Denied', 'Lunifier only');
             return;
@@ -78,9 +78,9 @@ export default class Lunifier extends Extension {
                         this._gate.leave();
                         return GLib.SOURCE_CONTINUE;
                     }
-                    const [x,y] = global.get_pointer();
+                    const [x,y,state] = global.get_pointer();
                     const hit = this._gate.sample(this._config, x,y,GLib.get_monotonic_time()/1000,
-                        () => this._event('', 'prepare', 0));
+                        () => this._event('', 'prepare', 0), state);
                     if (hit) this._event(...hit);
                     return GLib.SOURCE_CONTINUE;
                 });

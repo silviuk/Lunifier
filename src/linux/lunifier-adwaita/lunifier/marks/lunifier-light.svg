@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-label="Lunifier">
+  <title>Lunifier</title>
+  <path fill="#19334B" d="M8 28C8 16 16 8 28 8H36V80Q36 92 48 92H120V100C120 112 112 120 100 120H45C22 120 8 106 8 83Z"/>
+  <path fill="#EE6812" d="M112 9C117 7 121 11 119 16L103 74C101 81 97 82 93 76L84 61L67 78Q64 81 61 78L50 67Q47 64 50 61L67 44L52 35C46 31 47 27 54 25Z"/>
+</svg>

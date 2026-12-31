@@ -76,6 +76,8 @@ assert len(w.device_rows) == 2
 w.show_devices(["Test mouse · Bolt · slot 2 · Ready", "Sleeping · Unifying · slot 3 · No response"])
 assert len(w.device_rows) == 1
 assert w.tray.state[0][1] == "2 · Office & desk"
+w.show_devices(["Mouse · Unifying · slot 3 · Channel 1 · Ready"])
+assert w.device_rows[0].get_subtitle() == "Channel 1"
 w.show_devices([])
 w.repeat.set_active(False)
 for theme in [1,2,0]:
@@ -289,7 +291,13 @@ with patch("lunifier.desk.CursorManager") as cursor:
     cursor.assert_not_called()
     w.detector.notify_switched_in.assert_not_called()
     assert w.parked == ("left", 0, 100)
+w.tray.registered = True
 w.close()
+assert not w.get_visible() and not w.closed and w.tray.sni_reg_id
+w.tray.on_show()
+assert w.get_visible()
+w.tray.on_quit()
+assert w.closed
 os.environ["LUNIFIER_NO_BTSYNC"] = "1"
 assert not w.tray.sni_reg_id and not w.tray.menu_reg_id
 isolated = Desk(app)

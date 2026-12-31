@@ -22,6 +22,19 @@ namespace Lunifier.Windows.Core
         [DllImport("user32.dll")]
         private static extern bool SetCursorPos(int X, int Y);
 
+        // Use the physical button state even if the primary button is swapped.
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+        public int Modifier { get; set; }
+        public static bool AllowsInput(int required, int held, bool dragging) =>
+            !dragging && (required == 0 || (required is >=1 and <=4 && held == (1 << (required-1))));
+        public bool InputAllowed()
+        {
+            static bool Down(int key) => GetAsyncKeyState(key)<0;
+            bool dragging=Down(1)||Down(2)||Down(4)||Down(5)||Down(6);
+            int held=(Down(17)?1:0)|(Down(16)?2:0)|(Down(18)?4:0)|((Down(91)||Down(92))?8:0);
+            return AllowsInput(Modifier,held,dragging);
+        }
+
         public string TriggerEdge { get; set; } = "right";
         public List<string> ActiveEdges { get; set; } = new() { "right" };
         public int HoldDelayMs { get; set; } = 250;
@@ -333,6 +346,17 @@ namespace Lunifier.Windows.Core
 
                     AddCursorHistory(now, x, y);
 
+                    var triggerInfo = GetTriggeredEdgeInfo(x, y);
+                    if (!triggerInfo.HasValue) waitForExit=false;
+                    if ((triggerInfo.HasValue || _lastKnockEdge != null) && !InputAllowed())
+                    {
+                        _holdStartTime=null;
+                        _currentEdge=null;
+                        _lastKnockEdge=null;
+                        waitForExit=triggerInfo.HasValue;
+                        Thread.Sleep(15);
+                        continue;
+                    }
                     // Cooldown check
                     if ((now - _lastTriggerTime) * 1000 < CooldownMs || now < _returnGuardUntil)
                     {
@@ -360,9 +384,6 @@ namespace Lunifier.Windows.Core
                         }
                     }
 
-                    var triggerInfo = GetTriggeredEdgeInfo(x, y);
-
-                    if (!triggerInfo.HasValue) waitForExit=false;
                     if (waitForExit) { Thread.Sleep(15); continue; }
                     if (triggerInfo.HasValue)
                     {

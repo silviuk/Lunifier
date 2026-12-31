@@ -8,7 +8,7 @@ export class Gate {
         this.inside = false;
     }
 
-    sample(config, x, y, now, prepare) {
+    sample(config, x, y, now, prepare, state = 0) {
         if (this.away) {
             if (Math.hypot(x - this.away.x, y - this.away.y) > 50) {
                 this.away = null;
@@ -17,7 +17,11 @@ export class Gate {
             }
             return null;
         }
-        if (now < this.until) return null;
+        // Clutter button masks 1–5 and Control / Shift / Alt / Super.
+        const required = config.modifier ?? 0;
+        const held = (state & (1|4|8|64|128)) | ((state & (1<<26)) ? 64 : 0);
+        const blocked = (state & 0x1f00) || (required && held !== [0,4,1,8,64][required]);
+        if (blocked) this.first = null;
         const m = config.outputs.find(r => x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h);
         if (!m) return this.leave();
         const a = x-m.x, b = y-m.y;
@@ -26,6 +30,12 @@ export class Gate {
         const ratio = side === 'left' || side === 'right' ? b/m.h : a/m.w;
         if (!side || !m.sides.includes(side) || Math.abs(ratio-0.5)*200 > config.span)
             return this.leave();
+        if (blocked) {
+            this.held = null;
+            this.inside = true;
+            return null;
+        }
+        if (now < this.until) return null;
         const key = m.id + ':' + side;
         if (this.inside) return null;
         if (this.held !== key) {

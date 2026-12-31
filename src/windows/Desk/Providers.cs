@@ -43,7 +43,7 @@ sealed class DeviceScan(Func<LogitechDevice[]> scan)
         foreach(var key in seen.Where(p=>now-p.Value>=30000).Select(p=>p.Key).ToArray())seen.Remove(key);
         for(int i=0;i<devices.Length;i++) {
             var d=devices[i];
-            if(d.IsReceiver && replies[i] is "Ready" or "Sent")seen[(d.Path,d.Pid,d.DeviceIndex)]=now;
+            if(d.IsReceiver && (replies[i] is "Ready" or "Sent" || replies[i].EndsWith(" · Ready",StringComparison.Ordinal)))seen[(d.Path,d.Pid,d.DeviceIndex)]=now;
         }
         var missing=new List<LogitechDevice>();
         foreach(var (path,pid,slot) in seen.Keys) {
@@ -72,6 +72,10 @@ sealed class DeviceScan(Func<LogitechDevice[]> scan)
 sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=false) : IProvider
 {
     public bool AllSent { get; private set; }
+    internal bool Accepts(LogitechDevice d) => d.Vid==HidppEngine.LogitechVid &&
+        (receivers ? d.IsReceiver : filter==null || d.Transport==filter) && d.Transport!=TransportType.GenericHid;
+    internal Task<string> Follow(int channel,string path,byte slot) =>
+        Task.Run(()=>Request(channel,path,slot));
     public Task<string> Discover() => Task.Run(()=>Request(null));
     public Task<string> Send(int channel) => Task.Run(()=>Request(channel));
     public async Task Prepare() {
@@ -88,21 +92,21 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
         }));
         return results;
     }
-    async Task<string> Request(int? channel) {
+    async Task<string> Request(int? channel,string? source=null,byte slot=0) {
         var check=scan.Begin(channel.HasValue);
         var token=check?.Token ?? CancellationToken.None;
         try {
             await scan.Requests.WaitAsync(token).ConfigureAwait(false);
-            try { return await RequestExclusive(channel,token).ConfigureAwait(false); }
+            try { return await RequestExclusive(channel,token,source,slot).ConfigureAwait(false); }
             finally { scan.Requests.Release(); }
         } finally { scan.End(check); }
     }
-    async Task<string> RequestExclusive(int? channel,CancellationToken token) {
+    async Task<string> RequestExclusive(int? channel,CancellationToken token,string? source,byte slot) {
         AllSent=false;
         var candidates=await scan.Get(channel.HasValue,channel==null).WaitAsync(token).ConfigureAwait(false);
-        var devices=candidates.Where(d => d.Vid == HidppEngine.LogitechVid &&
-            (receivers ? d.IsReceiver : filter == null || d.Transport == filter)
-            && d.Transport != TransportType.GenericHid).ToArray();
+        bool Origin(LogitechDevice d) => source!=null && d.DeviceIndex==slot &&
+            string.Equals(d.Path,source,StringComparison.OrdinalIgnoreCase);
+        var devices=candidates.Where(d=>Accepts(d) && !Origin(d)).ToArray();
         if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
         async Task<string> SendOne(LogitechDevice d) {
             token.ThrowIfCancellationRequested();
@@ -113,6 +117,7 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
             var receivers=devices.Where(d=>d.IsReceiver).GroupBy(d=>d.Path,StringComparer.OrdinalIgnoreCase);
             var results=await Task.WhenAll(receivers.Select(async group=>{
                 var known=group.Select(d=>d.DeviceIndex).ToHashSet();
+                if(string.Equals(group.Key,source,StringComparison.OrdinalIgnoreCase))known.Add(slot);
                 try {
                     var found=await scan.Probe(group.First(),known).ConfigureAwait(false);
                     var sent=await Dispatch(found,SendOne).ConfigureAwait(false);
@@ -124,7 +129,7 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
             devices=[..devices,..results.SelectMany(pair=>pair.Item1)];
             replies=[..replies,..results.SelectMany(pair=>pair.Item2)];
         }
-        var missing=scan.Missing(devices,replies);
+        var missing=scan.Missing(devices,replies).Where(d=>!Origin(d)).ToArray();
         if(channel.HasValue && missing.Length>0) {
             devices=[..devices,..missing];
             replies=[..replies,..Enumerable.Repeat("No response",missing.Length)];

@@ -34,6 +34,7 @@ sealed partial class PanelView {
         },()=>enabled.IsOn,RefreshDisplays,ChannelName);
         desktop.Home=()=>home.SelectedIndex;
         desktop.CanToggle=()=>enabled.IsEnabled && !busy;
+        desktop.SessionBlocked=(session,blocked)=>{if(session)sessionBlocked=blocked;else suspended=blocked;UpdateFollow();};
         desktop.DevicesChanged=()=>{scanDevices.Invalidate();Root.DispatcherQueue.TryEnqueue(QueueRefresh);};
         window.Activated+=(_,_)=>QueueRefresh();
         foreground=()=>window.AppWindow.IsVisible && window.AppWindow.Presenter is not
@@ -51,9 +52,8 @@ sealed partial class PanelView {
             hotkeys.IsOn=false;
             status.Text="Shortcut unavailable. Another app may already use it.";
         }
-        var hide=new Button {Content="Hide in system tray",IsEnabled=desktop.Available};
-        hide.Click+=(_,_)=>window.AppWindow.Hide();
-        body.Children.Add(hide);
+        if(desktop.Available)body.Children.Add(Label("Closing the window keeps Lunifier in the system tray."));
+        body.Children.Add(ActionButton("Quit Lunifier",desktop.Quit));
     }
 
     readonly DispatcherTimer refreshTimer=new();
@@ -126,8 +126,11 @@ sealed partial class PanelView {
         tracker=null;
         old?.Stop();
     }
+    public void Show() => desktop?.Show();
     public void Close() {
         closed=true;
+        keyCancel?.Cancel();
+        try {keyWorker.Wait(450);} catch(AggregateException) {}
         refreshTimer.Stop();
         StopSearch();
         ClearPreview();

@@ -6,27 +6,28 @@ struct DeviceLine: Identifiable, Sendable {
     let name: String
     let detail: String
     let slot: Int32
+    let channel: Int32
 }
 
 // The synchronous C callback only accesses this collector on the scan worker.
 private actor DeviceQueue {
     static let shared = DeviceQueue()
-    func run(_ channel:Int32, _ family:Int32, _ slot:Int32) -> (Int32,[DeviceLine]) {
-        ScanReport.run(channel,family,slot)
+    func run(_ channel:Int32, _ family:Int32, _ slot:Int32, _ origin:UInt64=0, _ source:Int32=0) -> (Int32,[DeviceLine]) {
+        ScanReport.run(channel,family,slot,origin,source)
     }
 }
 
 private final class ScanReport {
     var rows = [DeviceLine]()
-    static func run(_ channel: Int32, _ family: Int32, _ slot: Int32) -> (Int32, [DeviceLine]) {
+    static func run(_ channel: Int32, _ family: Int32, _ slot: Int32, _ origin:UInt64, _ source:Int32) -> (Int32, [DeviceLine]) {
         let report = ScanReport()
         let context = Unmanaged.passUnretained(report).toOpaque()
-        let count = lunifier_receiver(channel, family, slot, { ptr, name, kind, slot, result in
+        let count = lunifier_receiver(channel, family, slot, { ptr, name, kind, slot, result, activeHost in
             guard let ptr, let name, let kind else { return }
             let report = Unmanaged<ScanReport>.fromOpaque(ptr).takeUnretainedValue()
             guard result > 0 else { return }
-            report.rows.append(DeviceLine(name:String(cString:name),detail:String(cString:kind),slot:slot))
-        }, context)
+            report.rows.append(DeviceLine(name:String(cString:name),detail:String(cString:kind),slot:slot,channel:activeHost))
+        }, context, origin, source)
         return (count, report.rows)
     }
 }
@@ -54,10 +55,41 @@ private final class ScanReport {
     @Published var request=0
     @Published var globalKeys=false
     @Published var family=UserDefaults.standard.object(forKey:"family") as? Int ?? 4 {
-        didSet { UserDefaults.standard.set(family,forKey:"family"); devices=[]; status="Check your devices." }
+        didSet { UserDefaults.standard.set(family,forKey:"family"); devices=[]; status="Check your devices."; updateWatch() }
     }
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
-        didSet { UserDefaults.standard.set(slot,forKey:"slot"); devices=[]; status="Check your devices." }
+        didSet { UserDefaults.standard.set(slot,forKey:"slot"); devices=[]; status="Check your devices."; updateWatch() }
+    }
+    @Published var follow = UserDefaults.standard.bool(forKey:"follow") {
+        didSet { UserDefaults.standard.set(follow,forKey:"follow"); updateWatch() }
+    }
+    private static weak var current: Switcher?
+    private let watcher = DispatchQueue(label:"Lunifier.EasySwitch",qos:.utility)
+    private var watchID:Int32 = 0
+    private var watchBlocked = false
+    private var sleeping = false
+    private var quietUntil:TimeInterval = 0
+    private func updateWatch() {
+        watchID = lunifier_reset_watch()
+        guard launched, follow, !watchBlocked, !sleeping, (0...4).contains(family), family>=3 || slot==0 else { return }
+        Self.current = self
+        let filter=Int32(family), generation=watchID
+        watcher.async {
+            lunifier_watch(generation,filter) { token, origin, source, target in
+                let received=ProcessInfo.processInfo.systemUptime
+                DispatchQueue.main.async {
+                    guard let model=Switcher.current, token==model.watchID, !model.busy,
+                          !model.monitor.paused, received>=model.quietUntil,
+                          ProcessInfo.processInfo.systemUptime-received<0.75,
+                          Int(target) != UserDefaults.standard.integer(forKey:"home") else { return }
+                    model.receiver(Int(target),origin:origin,source:source)
+                }
+            }
+        }
+    }
+    private func blockWatch(_ blocked:Bool) {
+        watchBlocked=blocked
+        updateWatch()
     }
     private var observers = Set<AnyCancellable>()
     private var launched = false
@@ -72,10 +104,30 @@ private final class ScanReport {
         for event in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification,
                       NSWorkspace.willSleepNotification] {
             workspace.publisher(for:event).receive(on:DispatchQueue.main)
-                .sink { [weak self] _ in self?.pause() }.store(in:&observers)
+                .sink { [weak self] _ in
+                    guard let self else { return }
+                    if event==NSWorkspace.sessionDidResignActiveNotification { self.blockWatch(true) }
+                    else { self.sleeping=true; self.updateWatch() }
+                    self.pause()
+                }.store(in:&observers)
         }
+        workspace.publisher(for:NSWorkspace.screensDidWakeNotification)
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in
+                self?.sleeping=false
+                self?.updateWatch()
+            }.store(in:&observers)
         DistributedNotificationCenter.default().publisher(for:Notification.Name("com.apple.screenIsLocked"))
-            .receive(on:DispatchQueue.main).sink { [weak self] _ in self?.pause() }.store(in:&observers)
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in self?.blockWatch(true); self?.pause() }.store(in:&observers)
+        workspace.publisher(for:NSWorkspace.sessionDidBecomeActiveNotification)
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in self?.blockWatch(false) }.store(in:&observers)
+        DistributedNotificationCenter.default().publisher(for:Notification.Name("com.apple.screenIsUnlocked"))
+            .receive(on:DispatchQueue.main).sink { [weak self] _ in self?.blockWatch(false) }.store(in:&observers)
+        NotificationCenter.default.publisher(for:NSApplication.willTerminateNotification).sink { [weak self] _ in
+            self?.blockWatch(true)
+            let done=DispatchSemaphore(value:0)
+            self?.watcher.async { done.signal() }
+            _ = done.wait(timeout:.now()+0.5)
+        }.store(in:&observers)
         NotificationCenter.default.publisher(for:NSApplication.didChangeScreenParametersNotification)
             .receive(on:DispatchQueue.main).sink { [weak self] _ in
                 guard let self else { return }
@@ -115,6 +167,7 @@ private final class ScanReport {
         deskWindow = window
         guard !launched, ProcessInfo.processInfo.environment["LUNIFIER_UI_CHECK"] == nil else { return }
         launched = true
+        updateWatch()
         let prefs = UserDefaults.standard
         let home = prefs.integer(forKey:"home")
         if prefs.bool(forKey:"resume") { arm(home) }
@@ -137,22 +190,23 @@ private final class ScanReport {
         if !keepResult && status != message { status = message }
     }
     @Published var busy = false
-    func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5) {
+    func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5, origin:UInt64=0, source:Int32=0) {
         guard !busy, (0...3).contains(channel), (0...4).contains(family), (0...6).contains(slot) else { return }
         busy = true
+        if channel != 0 { quietUntil=ProcessInfo.processInfo.systemUptime+1.2 }
         keepResult = channel != 0
         monitor.paused = true
         let session = sync.generation, share = sync.share
         status = "Checking devices…"
         Task {
             let filter=Int32(family), selected=Int32(slot)
-            let (count, rows) = await DeviceQueue.shared.run(Int32(channel),filter,selected)
+            let (count, rows) = await DeviceQueue.shared.run(Int32(channel),filter,selected,origin,source)
             // If a previously verified slot slept during this switch, keep local
             // successes but never authorize a partial clipboard transfer.
-            let missing = channel > 0 && devices.contains { prior in
+            let missing = origin == 0 && channel > 0 && devices.contains { prior in
                 !rows.contains { $0.detail == prior.detail && $0.slot == prior.slot && $0.name == prior.name }
             }
-            if channel > 0 && count > 0 && !missing && sync.generation == session {
+            if origin == 0 && channel > 0 && count > 0 && !missing && sync.generation == session {
                 sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
             }
             devices = rows
@@ -322,6 +376,11 @@ struct DeskView: View {
                 .disabled(control.armed)
             }
             }
+            Toggle("Follow Easy-Switch",isOn:$control.follow)
+                .disabled(control.busy || (control.family<3 && control.slot != 0))
+            Text(control.family<3 && control.slot != 0 ? "Choose all verified slots to follow Easy-Switch." :
+                "Press a supported channel key to switch your other devices. Use matching channels on each computer.")
+                .font(.callout).foregroundStyle(.secondary)
             ForEach(control.devices) { device in
                 HStack {
                     if let url = Bundle.main.url(forResource:device.detail.lowercased(),withExtension:"svg",subdirectory:"marks"),
@@ -330,13 +389,13 @@ struct DeskView: View {
                     } else { Text(device.detail) }
                     Text(device.name)
                     Spacer()
-                    if device.slot > 0 {
-                        Text(String(device.slot)).font(.system(.body, design:.rounded, weight:.semibold))
+                    if device.channel > 0 {
+                        Text("Channel \(device.channel)").font(.system(.body, design:.rounded, weight:.semibold))
                             .padding(.horizontal,8).padding(.vertical,4)
                             .background(.quaternary, in:RoundedRectangle(cornerRadius:6))
-                            .accessibilityLabel("Receiver slot \(device.slot)")
+                            .accessibilityLabel("Easy-Switch channel \(device.channel)")
                     }
-                }.help(device.detail)
+                }.help(device.slot > 0 ? "\(device.detail) · Receiver slot \(device.slot)" : device.detail)
             }
             HStack {
                 if control.busy { ProgressView().controlSize(.small) }
@@ -420,7 +479,7 @@ struct DeskView: View {
 
         VStack(spacing:6) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:64,height:64)
-            Text("Lunifier 3.0 RC9").font(.headline)
+            Text("Lunifier 3.0 RC10").font(.headline)
             Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
             Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
         }.frame(maxWidth:.infinity).padding(.vertical,10)

@@ -63,6 +63,8 @@ import ServiceManagement
         gate.twice=twice
         gate.interval=interval/1000
         armed=true
+        let modifier=UserDefaults.standard.integer(forKey:"edgeModifier")
+        let choices:[NSEvent.ModifierFlags]=[[],.control,.shift,.option,.command]
         let tick=Timer(timeInterval:0.025,repeats:true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.armed, !self.paused else { return }
@@ -78,7 +80,10 @@ import ServiceManagement
                         contact=Contact(display:id,edge:edge,channel:channel)
                     }
                 }
-                if let destination=self.gate.sample(contact,at:point,now:ProcessInfo.processInfo.systemUptime) {
+                let flags=NSEvent.modifierFlags.intersection([.control,.shift,.option,.command])
+                let allowed=NSEvent.pressedMouseButtons==0 && (modifier==0 ||
+                    (choices.indices.contains(modifier) && flags==choices[modifier]))
+                if let destination=self.gate.sample(contact,at:point,now:ProcessInfo.processInfo.systemUptime,allowed:allowed) {
                     if let contact { action(destination, ["left","right","top","bottom"][contact.edge], ratio) }
                 }
             }
@@ -115,6 +120,7 @@ struct EdgeSettings: View {
     @ObservedObject var model: Switcher
     @ObservedObject var monitor: EdgeMonitor
     let home:Int
+    @AppStorage("edgeModifier") var modifier=0
     @AppStorage("span") var span=50.0
     @AppStorage("delay") var dwell=350.0
     @AppStorage("cooldown") var cooldown=500.0
@@ -149,6 +155,13 @@ struct EdgeSettings: View {
             if home==0 { Text("Choose this Mac’s channel first.").foregroundStyle(.secondary) }
             else if !ready { Text("Assign an edge to another channel to start switching.").foregroundStyle(.secondary) }
             if monitor.armed { Text("Turn off switching to change the layout.").foregroundStyle(.secondary) }
+            Picker("Hold at the edge", selection:$modifier) {
+                Text("No key required").tag(0)
+                Text("Control").tag(1)
+                Text("Shift").tag(2)
+                Text("Option").tag(3)
+                Text("Command").tag(4)
+            }.disabled(monitor.armed || model.busy)
             Toggle("Rearm after the pointer returns", isOn: $repeatSwitch)
                 .disabled(monitor.armed || model.busy)
         }

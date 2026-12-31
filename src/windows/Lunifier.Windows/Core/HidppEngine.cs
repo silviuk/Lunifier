@@ -754,9 +754,26 @@ namespace Lunifier.Windows.Core
                             var nresp = OverlappedRead(handle, hReadEvent, pReadOverlapped, 75);
 
                             string devName = "Unknown";
-                            if (nresp != null && nresp.Length >= 5 && nresp[0] == 0x11 && nresp[1] == idx)
+                            if (nresp != null && nresp.Length >= 20 && nresp[0] == 0x11 && nresp[1] == idx &&
+                                nresp[2] == nameFeat && nresp[3] == nq[3])
                             {
-                                devName = Encoding.UTF8.GetString(nresp, 4, 16).Trim('\0', ' ');
+                                // A long report only carries 16 name bytes. Ask for the remaining
+                                // chunks by byte offset and decode UTF-8 once, across packet boundaries.
+                                var bytes = new List<byte>(48);
+                                for (int offset = 0; offset < 48; offset += 16)
+                                {
+                                    if (offset > 0)
+                                    {
+                                        nq[4] = (byte)offset;
+                                        if (!OverlappedWrite(handle, nq)) break;
+                                        nresp = OverlappedRead(handle, hReadEvent, pReadOverlapped, 75);
+                                        if (nresp == null || nresp.Length < 20 || nresp[0] != 0x11 ||
+                                            nresp[1] != idx || nresp[2] != nameFeat || nresp[3] != nq[3]) break;
+                                    }
+                                    bytes.AddRange(nresp.Skip(4).Take(16).TakeWhile(b => b != 0));
+                                    if (bytes.Count < offset + 16) break;
+                                }
+                                devName = Encoding.UTF8.GetString(bytes.ToArray()).Trim();
                             }
 
                             if (string.IsNullOrEmpty(devName) || devName == "Unknown")

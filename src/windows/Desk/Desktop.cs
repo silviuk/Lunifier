@@ -37,7 +37,11 @@ sealed class Desktop : IDisposable
     [DllImport("user32")] static extern int TrackPopupMenu(nint menu,uint flags,int x,int y,int reserved,nint owner,nint rect);
     [DllImport("wtsapi32.dll")] static extern bool WTSRegisterSessionNotification(nint window,int flags);
     [DllImport("wtsapi32.dll")] static extern bool WTSUnRegisterSessionNotification(nint window);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern uint RegisterWindowMessageW(string message);
+    readonly uint taskbarCreated=RegisterWindowMessageW("TaskbarCreated");
+    bool quitting, disposed, endingSession;
     readonly Action changed;
+    public Action<bool,bool>? SessionBlocked {get;set;}
     public Action? DevicesChanged { get; set; }
     readonly Func<int,string> label;
     public Func<int> Home=()=>-1;
@@ -48,7 +52,7 @@ sealed class Desktop : IDisposable
     readonly Proc proc;
     readonly nint hwnd;
     IconData icon;
-    public bool Available {get;}
+    public bool Available {get;private set;}
     readonly List<int> keys=new();
     public Desktop(Window window,Action<int> select,Func<bool> running,Action changed,Func<int,string> label) {
         this.changed=changed; this.label=label;
@@ -61,6 +65,23 @@ sealed class Desktop : IDisposable
         icon=new IconData {size=(uint)Marshal.SizeOf<IconData>(),hwnd=hwnd,id=19,flags=7,message=0x8080,
             icon=ExtractIconW(0,Environment.ProcessPath!,0),tip="Open Lunifier 3",info="",title=""};
         Available=Shell_NotifyIconW(0,ref icon);
+        window.AppWindow.Closing+=OnClosing;
+    }
+    void OnClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args) {
+        if(quitting || disposed || endingSession || !Available)return;
+        args.Cancel=true;
+        sender.Hide();
+    }
+    public void Quit() {
+        quitting=true;
+        window.Close();
+    }
+    public void Show() {
+        window.AppWindow.Show();
+        if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter {
+            State:Microsoft.UI.Windowing.OverlappedPresenterState.Minimized } presenter)presenter.Restore();
+        window.Activate();
+        SetForegroundWindow(hwnd);
     }
     [DllImport("user32.dll")] static extern nint CreateIcon(nint instance,int w,int h,byte planes,byte bits,byte[] mask,byte[] colors);
     nint activeIcon;
@@ -100,6 +121,18 @@ sealed class Desktop : IDisposable
     internal static bool RequiresPause(uint message,nuint code) =>
         message==0x7e || (message==0x218 && code is 4 or 7 or 18) || (message==0x2b1 && code is 7 or 8);
     nint Message(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
+        // Let Windows logoff, shutdown and Restart Manager close the app normally.
+        if(m==0x11)endingSession=true;
+        if(m==0x16)endingSession=w!=0;
+        if(m==taskbarCreated && m!=0 && !disposed) {
+            // Explorer discards notification icons when its taskbar restarts.
+            Available=Shell_NotifyIconW(0,ref icon) || Shell_NotifyIconW(1,ref icon);
+            displayed=null;
+            if(Available)SetActive(running());
+            else if(!window.AppWindow.IsVisible)Show();
+        }
+        if(m==0x2b1 && w is 7 or 8 || m==0x218 && w is 4 or 7 or 18)
+            SessionBlocked?.Invoke(m==0x2b1,m==0x2b1?w==7:w==4);
         if(m==0x219 || m==0x218) DevicesChanged?.Invoke();
         // The window handles its own DPI changes. Only reset for display, power or session events.
         if(RequiresPause(m,w))
@@ -116,30 +149,50 @@ sealed class Desktop : IDisposable
                             AppendMenuW(menu,0x800,0,"");
                             for(int i=0;i<3;i++)AppendMenuW(menu,Home()==i?9u:0u,(nuint)(4+i),label(i).Replace("&","&&"));
                             AppendMenuW(menu,0x800,0,"");
-                            AppendMenuW(menu,0,3,"Exit");
+                            AppendMenuW(menu,0,3,"Quit Lunifier");
                             SetForegroundWindow(hwnd);
                             command=TrackPopupMenu(menu,0x102,point.X,point.Y,0,hwnd,0);
                         } finally {DestroyMenu(menu);}
                         if(command>=4 && command<=6) {
-                            window.AppWindow.Show();window.Activate();
+                            Show();
                             select(command-3); return;
                         }
                         if(command==0)return;
-                        if(command==3){window.Close();return;}
+                        if(command==3){Quit();return;}
                         if(command==2){select(0);return;}
                     }
                 }
-                window.AppWindow.Show();
-                if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter p)p.Restore();
-                window.Activate();
-                SetForegroundWindow(hwnd);
+                Show();
                 if(m==0x312 && keys.Contains((int)w))select((int)w-1900);
             });
             return 0;
         }
         return DefSubclassProc(h,m,w,l);
     }
+    [DllImport("user32")] static extern bool PostMessageW(nint hwnd,uint msg,nuint wp,nint lp);
+    internal static async Task CheckTray() {
+        var test=new Window{Title="Lunifier tray check"};
+        var closed=false;
+        test.Closed+=(_,_)=>closed=true;
+        using var tray=new Desktop(test,_=>{},()=>true,()=>{},i=>i.ToString());
+        test.Activate();
+        if(!tray.Available)throw new Exception("No Windows tray available");
+        tray.SetActive(true);
+        for(int i=0;i<2;i++) {
+            if(!PostMessageW(tray.hwnd,0x10,0,0))throw new Exception("Could not request close");
+            for(int n=0;n<40 && !closed && test.AppWindow.IsVisible;n++)await Task.Delay(25);
+            if(closed || test.AppWindow.IsVisible || !tray.Available)throw new Exception("Close did not hide to tray");
+            PostMessageW(tray.hwnd,0x8080,19,0x202);
+            for(int n=0;n<40 && !test.AppWindow.IsVisible;n++)await Task.Delay(25);
+            if(!test.AppWindow.IsVisible)throw new Exception("Tray restore failed");
+        }
+        tray.Quit();
+        if(!closed)throw new Exception("Tray quit failed");
+    }
     public void Dispose() {
+        if(disposed)return;
+        disposed=true;
+        if(window.AppWindow is {} appWindow && icon.hwnd!=0)appWindow.Closing-=OnClosing;
         Shortcuts(false);
         if(Available)Shell_NotifyIconW(2,ref icon);
         if(activeIcon!=0)DestroyIcon(activeIcon);

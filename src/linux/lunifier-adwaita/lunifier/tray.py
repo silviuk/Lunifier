@@ -227,6 +227,8 @@ class LunifierTray:
         self.on_show = on_show
         self.on_quit = on_quit
         self.connection: Optional[Gio.DBusConnection] = None
+        self.watcher_id = 0
+        self.owner = None
         self.sni_reg_id = 0
         self.menu_reg_id = 0
         self.service_status = "Active"
@@ -240,6 +242,10 @@ class LunifierTray:
 
     def close(self):
         self.registered = False
+        if self.watcher_id:
+            Gio.bus_unwatch_name(self.watcher_id)
+            self.watcher_id = 0
+        self.owner = None
         if self.connection:
             for handle in (self.sni_reg_id, self.menu_reg_id):
                 if handle:
@@ -276,12 +282,22 @@ class LunifierTray:
             )
 
             # Register with StatusNotifierWatcher
-            self._register_with_watcher()
+            self.watcher_id = Gio.bus_watch_name_on_connection(
+                self.connection, "org.kde.StatusNotifierWatcher", Gio.BusNameWatcherFlags.NONE,
+                self._register_with_watcher, self._watcher_lost)
             log("Tray", "StatusNotifierItem registered on D-Bus (/StatusNotifierItem).")
         except Exception as ex:
             log("Tray", f"Error setting up StatusNotifierItem: {ex}")
 
-    def _register_with_watcher(self):
+    def _watcher_lost(self, *_):
+        was_registered = self.registered
+        self.registered = False
+        self.owner = None
+        if was_registered and self.sni_reg_id:
+            self.on_show()
+
+    def _register_with_watcher(self, conn, name, owner):
+        self.owner = owner
         try:
             self.connection.call(
                 "org.kde.StatusNotifierWatcher",
@@ -293,15 +309,15 @@ class LunifierTray:
                 Gio.DBusCallFlags.NONE,
                 1000,
                 None,
-                self._on_register_finished
+                lambda bus, result: self._on_register_finished(bus, result, owner)
             )
         except Exception as ex:
             log("Tray", f"Watcher registration invocation error: {ex}")
 
-    def _on_register_finished(self, conn, res):
+    def _on_register_finished(self, conn, res, owner):
         try:
             conn.call_finish(res)
-            if not self.sni_reg_id:
+            if not self.sni_reg_id or self.owner != owner:
                 return
             self.registered = True
             log("Tray", "Successfully registered with StatusNotifierWatcher.")

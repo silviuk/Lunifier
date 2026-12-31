@@ -273,8 +273,8 @@ sealed partial class PanelView {
         body.Children.Add(resume);
         body.Children.Add(ActionButton("Import 2.x layout and timing",Import));
         var about=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,14,0,4)};
-        about.Children.Add(new Image{Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri("ms-appx:///icon.png")),Width=54,Height=54});
-        var version=Title("Lunifier 3.0 RC9",19);
+        about.Children.Add(Logo(54));
+        var version=Title("Lunifier 3.0 RC10",19);
         version.HorizontalAlignment=HorizontalAlignment.Center;
         about.Children.Add(version);
         about.Children.Add(Label("Silviu Vlasceanu · MIT License"));

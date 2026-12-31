@@ -70,12 +70,18 @@ struct EdgeGate {
         first = nil
         leave = false
     }
-    mutating func sample(_ contact: Contact?, at point: CGPoint, now: Double) -> Int? {
+    mutating func sample(_ contact: Contact?, at point: CGPoint, now: Double, allowed: Bool = true) -> Int? {
         if let position=parked {
             if hypot(point.x-position.x,point.y-position.y)>50 {
                 parked=nil
                 until=now+cooldown
             }
+            return nil
+        }
+        if !allowed {
+            first=nil
+            held=nil
+            leave=contact != nil
             return nil
         }
         if now < until { return nil }

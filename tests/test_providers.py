@@ -158,3 +158,77 @@ def test_only_verified_new_slots_are_added():
         assert [(d.device_index,d.change_host_feature_index) for d in result]==[(2,7)]
         write.assert_called_once_with(99,bytes([17,2,0,14,24,20])+bytes(14))
         assert first.device_index==1 and first.change_host_feature_index==8
+
+
+def test_channel_query_uses_active_host_not_receiver_slot():
+    from lunifier.providers import current_channel
+    dev = ready_device("M720", b"/dev/hidraw7", 3)
+    def reply(slot, feature, code, count, index):
+        return bytes((17,slot,feature,code,count,index)) + bytes(14)
+    with patch.object(os,"open",return_value=99), patch.object(os,"close"), \
+            patch("lunifier.providers.verify",return_value=True), patch.object(os,"write",return_value=20) as write, \
+            patch("lunifier.providers.select.select",return_value=([99],[],[])), patch.object(os,"read") as read:
+        feature = dev.change_host_feature_index
+        read.side_effect = [reply(1,feature,12,3,2), reply(3,feature,0,3,2),
+                            reply(3,feature,12,3,3), reply(3,feature,12,3,0)]
+        assert current_channel(dev) == 1
+        write.assert_called_once_with(99,bytes((17,3,feature,12))+bytes(16))
+        read.side_effect = [reply(3,feature,12,0,0),b""]
+        assert current_channel(dev) is None
+
+
+def test_follow_excludes_the_source_from_fallback():
+    keyboard, mouse = [ready_device("Logitech", b"/dev/hidraw3", i) for i in (1, 3)]
+    backend = Logitech(Mock())
+    backend.engine.scan_devices.return_value = [keyboard, mouse]
+    with patch.object(backend, "_send_one", return_value="Sent") as send, \
+            patch("lunifier.providers.awake_slots", return_value=[]) as probe:
+        backend.send(2, (keyboard.path, 1))
+        send.assert_called_once_with(mouse, 2)
+        probe.assert_called_once_with(mouse, {1, 3})
+
+
+def test_opt_in_and_release():
+    from lunifier.easy_switch import Endpoint, host_event
+    endpoint = Endpoint.__new__(Endpoint)
+    endpoint.host = endpoint.keys = endpoint.mask = 0
+    endpoint.owned, endpoint.source, endpoint.fd = set(), (b"/dev/hidraw1", 1), 93
+    def reply(feature, fn, a=0, b=0, flags=0):
+        packet = bytearray(endpoint.request(feature, fn, a, b, flags))
+        if not feature:
+            packet[4] = 9 if a == 24 else 10
+        elif not fn:
+            packet[4] = 3
+        elif fn == 1:
+            packet[4], packet[5], packet[12] = 0, 209+a, 4
+        elif fn == 2:
+            packet[9], packet[6] = int(b == 209), int(b == 211)
+        else:
+            assert fn == 3 and b == 210 and flags == 3
+        return packet
+    endpoint.ask = reply
+    endpoint.subscribe()
+    assert endpoint.owned == {210}
+    with patch("os.write") as write, patch("os.close"):
+        endpoint.close()
+        write.assert_called_once_with(93, bytes([17,1,10,59,0,210,0,0,0,2])+bytes(10))
+    for control in range(209,212):
+        msg = bytes([17,1,10,32,0,control,1])+bytes(13)
+        assert host_event(msg,9,10,7) == control-208
+        assert not host_event(msg,9,10,0)
+        assert not host_event(msg[:6]+bytes(14),9,10,7)
+        assert not host_event(msg[:-1],9,10,7)
+    assert host_event(bytes([17,1,9,0,2,0])+bytes(14),9,10,0) == 1
+    assert not host_event(bytes([17,1,9,0,2,3])+bytes(14),9,10,0)
+
+
+def test_drag_and_modifiers():
+    from lunifier.edge_detector import allows_input
+    for modifier, valid in enumerate((0,4,1,8,64)):
+        assert allows_input(modifier, valid | 2 | 16)
+        assert not allows_input(modifier, None)
+        for button in range(8,13):
+            assert not allows_input(modifier, valid | (1 << button))
+        if modifier:
+            assert not allows_input(modifier, 0)
+            assert not allows_input(modifier, valid | 5)

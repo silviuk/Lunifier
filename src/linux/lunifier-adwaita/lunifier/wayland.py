@@ -127,14 +127,14 @@ class ShellBridge:
                                sides=["left","right","top","bottom"])]
         payload = dict(sync=w.peer is not None and not w.closed, observe=observe, arrival=arrival,
                        outputs=outputs if active else [], preview=highlights, keys=w.keys.get_active() and not w.closed,
-                       span=w.span.get_value(), delay=w.delay.get_value(), cooldown=w.cooldown.get_value(),
+                       modifier=w.modifier.get_selected(), span=w.span.get_value(), delay=w.delay.get_value(), cooldown=w.cooldown.get_value(),
                        twice=w.knock.get_active(), interval=w.timeout.get_value(), serial=self.serial)
         if highlights:
             found, color = w.diagram.get_style_context().lookup_color("accent_bg_color")
             if found:
                 payload["accent"] = "#%02x%02x%02x" % tuple(round(max(0,min(1,c))*255)
                                                             for c in (color.red,color.green,color.blue))
-        self.bus.call(SHELL, PATH, IFACE, "Configure", GLib.Variant("(s)", (json.dumps(payload),)),
+        self.bus.call(SHELL, PATH, IFACE, "Configure17", GLib.Variant("(s)", (json.dumps(payload),)),
                       GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NO_AUTO_START, 1800,
                       None, self.reply, self.serial)
 

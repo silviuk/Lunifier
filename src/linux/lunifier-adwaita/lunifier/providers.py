@@ -54,6 +54,29 @@ def verify(fd, device):
     return False
 
 
+def current_channel(device):
+    """Read CHANGE_HOST.getHostInfo only during discovery, never in the switch path."""
+    if not Logitech.ready(device):
+        return None
+    fd = os.open(device.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        if not verify(fd, device):
+            raise OSError("Device changed or asleep")
+        query = bytes((17, device.device_index, device.change_host_feature_index, 12)) + bytes(16)
+        if os.write(fd, query) != len(query):
+            return None
+        deadline = time.monotonic() + 0.14
+        while (left := deadline - time.monotonic()) > 0 and select.select([fd], [], [], left)[0]:
+            reply = os.read(fd, 64)
+            if not reply:
+                break
+            if len(reply) == 20 and reply[:4] == query[:4] and reply[5] < reply[4] <= 3:
+                return reply[5] + 1
+    finally:
+        os.close(fd)
+    return None
+
+
 def awake_slots(receiver, known):
     """Probe only absent slots, with one shared deadline and no channel writes."""
     missing = set(range(1, 7)) - known
@@ -159,13 +182,23 @@ class Logitech:
     def discover(self):
         devices = self.devices()
         self._remember(devices)
-        return "\n".join(self.describe(d, "Ready" if self.ready(d) else "Feature unverified")
+        def status(d):
+            if not self.ready(d):
+                return "Feature unverified"
+            try:
+                channel = current_channel(d)
+            except PermissionError:
+                return "Permission denied"
+            except OSError:
+                return "No response"
+            return f"Channel {channel} · Ready" if channel else "Ready"
+        return "\n".join(self.describe(d, status(d))
                          for d in devices) or "No devices found. Check pairing or reconnect your receiver."
 
-    def send(self, channel):
+    def send(self, channel, source=None):
         validate_channel(channel)
         self.all_sent = False
-        devices = list(self._targets())
+        devices = [d for d in self._targets() if (d.path, d.device_index) != source]
         # Keep receiver slots serial while allowing independent endpoints to overlap.
         groups = {}
         for i, d in enumerate(devices):
@@ -180,6 +213,8 @@ class Logitech:
             if not receiver.is_receiver or not any(self.ready(d) for _,d in group):
                 return
             known = {d.device_index for _,d in group}
+            if source and source[0] == receiver.path:
+                known.add(source[1])
             results = []
             try:
                 for d in awake_slots(receiver, known):

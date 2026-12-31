@@ -8,6 +8,30 @@ public partial class HidppEngine
         length == 20 && reply.Length >= length && reply[0] == 0x11 &&
         reply[1] == slot && reply[2] == 0 && reply[3] == 0x0d && reply[4] is > 0 and < 0xff;
 
+    // CHANGE_HOST.getHostInfo returns the number of hosts and a zero-based active host.
+    // The HID++ address (receiver slot or 0xff) is independent of that channel.
+    internal static int? ReadChannel(byte[] reply,int n,byte slot,byte feature) =>
+        n==20 && reply.Length>=n && reply[0]==17 && reply[1]==slot && feature is >0 and <255 &&
+        reply[2]==feature && reply[3]==0x0c && reply[4] is >=1 and <=3 && reply[5]<reply[4] ? reply[5]+1 : null;
+
+    static async Task<string> HostInfo(FileStream port,byte slot,byte feature,CancellationToken cancel) {
+        using var limit=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(140);
+        try {
+            var report=new byte[20];
+            report[0]=17;report[1]=slot;report[2]=feature;report[3]=0x0c;
+            await port.WriteAsync(report,limit.Token);
+            while(true) {
+                int n=await port.ReadAsync(report,limit.Token);
+                if(n==0)return "Disconnected";
+                if(ReadChannel(report,n,slot,feature) is int channel)return $"Channel {channel} · Ready";
+                if(n>=5 && report[1]==slot && report[2]==255 && report[3]==feature && report[4]==12)break;
+            }
+        } catch(OperationCanceledException) when(!cancel.IsCancellationRequested) { }
+        // Some devices support switching but don't report a channel.
+        return "Ready";
+    }
+
     // A receiver can gain an awake keyboard without any Windows device-change event.
     // Probe absent slots together, after sending to the already verified devices.
     internal static async Task<LogitechDevice[]> AwakeSlots(LogitechDevice receiver,HashSet<byte> known) {
@@ -83,7 +107,7 @@ public partial class HidppEngine
                 if (n==0) return "Disconnected";
                 if (Matches(reply,n,device.DeviceIndex)) break;
             }
-            if (channel is null) return "Ready";
+            if (channel is null) return await HostInfo(port,device.DeviceIndex,reply[4],token);
             request[2]=reply[4];
             request[3]=0x1d;
             request[4]=(byte)(channel.Value-1);

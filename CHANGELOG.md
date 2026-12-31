@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0-rc.10] - Windows and Linux preview
+
+- Let other devices follow a supported Logitech Easy-Switch key. Turn it on under Devices.
+- Ignore drags at screen edges and optionally require a modifier key. GNOME Wayland requires extension 17.
+- Show the actual channel when available, keep the tray running when you close the window and refresh the app icon.
+
 ## [3.0.0-rc.9] - Windows and Linux preview
 
 - Recheck receiver slots when switching and keep partial results visible. Skip sync when a switch is incomplete.

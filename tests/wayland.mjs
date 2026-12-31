@@ -35,3 +35,17 @@ assert.equal(sample(-500,400),null);
 assert.equal(sample(-1,800),null);
 assert.deepEqual(calls,[10,400]);
 console.log("Wayland sides, ratio, preparation, dwell, cooldown, rearm and double touch passed");
+
+for (const [modifier, valid] of [[1,4],[2,1],[3,8],[4,64],[4,1<<26]]) {
+    for (const bad of [0, valid|8|4, ...[256,512,1024,2048,4096].map(b=>valid|b)]) {
+        const gate=new Gate(), at=(now,state,x=-1)=>gate.sample({...c,twice:false,modifier},x,400,now,null,state);
+        assert.equal(at(0,valid),null);
+        assert.equal(at(350,bad),null);
+        assert.equal(at(500,valid),null);
+        assert.equal(at(900,valid),null);
+        at(901,valid,-500);
+        assert.equal(at(902,valid),null);
+        assert.deepEqual(at(1252,valid),['1','right',0.5]);
+    }
+}
+console.log("Wayland drag and modifier cancellation passed");

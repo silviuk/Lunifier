@@ -55,7 +55,16 @@ if x11:
         pass
 
 
+def allows_input(required, mask):
+    # X11 core modifier masks. Ignore Caps Lock, Num Lock and Scroll Lock.
+    return (mask is not None and not mask & 0x1f00 and
+            (required == 0 or required in range(1, 5) and
+             mask & (4 | 1 | 8 | 64 | 128) == (0, 4, 1, 8, 64)[required]))
+
+
 class ScreenEdgeDetector:
+    modifier = 0
+    _pointer_mask = None
     def __init__(self,
                  trigger_edge: str = "right",
                  active_edges: Optional[List[str]] = None,
@@ -208,6 +217,7 @@ class ScreenEdgeDetector:
                         ctypes.byref(mask_return)
                     )
                     if ret:
+                        self._pointer_mask = mask_return.value
                         return root_x.value, root_y.value
                 except Exception:
                     # Invalidate cached display handle on error so next poll can recover
@@ -364,6 +374,7 @@ class ScreenEdgeDetector:
         try:
             while self._running:
                 now = time.time()
+                self._pointer_mask = None
                 x, y = self.get_cursor_pos(local_dpy, local_root)
 
                 # Track cursor movement for activity-gated Bluetooth reconnection
@@ -394,6 +405,14 @@ class ScreenEdgeDetector:
                     time.sleep(0.05)
                     continue
 
+                trigger_info = self._get_triggered_edge_info(x, y)
+                if not trigger_info:
+                    self._wait_for_exit = False
+                if not allows_input(self.modifier, self._pointer_mask):
+                    self._hold_start_time = self._current_edge = self._last_knock_edge = None
+                    self._wait_for_exit = bool(trigger_info)
+                    time.sleep(0.015)
+                    continue
                 self._cursor_history.append((now, (x, y)))
 
                 if (now - self._last_trigger_time) * 1000 < self.cooldown_ms or now < self._return_guard_until:
@@ -408,10 +427,6 @@ class ScreenEdgeDetector:
                         self._last_knock_edge = None
                         self._last_knock_time = 0.0
 
-                trigger_info = self._get_triggered_edge_info(x, y)
-
-                if not trigger_info:
-                    self._wait_for_exit = False
                 if self._wait_for_exit:
                     time.sleep(0.015)
                     continue

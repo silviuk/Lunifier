@@ -2,12 +2,21 @@
 #include "../../src/apple/Receiver.c"
 
 static int tried;
-static int simulate(IOHIDDeviceRef device,int channel,int slot,bool direct) {
+static int simulate(IOHIDDeviceRef device,int channel,int slot,bool direct,uint8_t *channels) {
     int index=(int)(uintptr_t)device;
     tried |= 1<<index;
     return index==1 ? 0 : 1;
 }
 int main(void) {
+    Route route={.host=9,.keys=10,.mask=7};
+    uint8_t press[20]={17,1,10,32,0,211,1};
+    assert(hostEvent(&route,press)==3);
+    press[6]=0;
+    assert(hostEvent(&route,press)==0);
+    uint8_t announcement[20]={17,1,9,0,1,0};
+    assert(hostEvent(&route,announcement)==1);
+    announcement[5]=1;
+    assert(hostEvent(&route,announcement)==0);
     IOHIDDeviceRef pair[]={(IOHIDDeviceRef)1,(IOHIDDeviceRef)2};
     for(int order=0;order<2;order++) {
         tried=0;
@@ -32,7 +41,15 @@ int main(void) {
         assert(!answer.answered);
         reply[4]=8;
         received(&answer,0,NULL,kIOHIDReportTypeInput,17,reply,20);
-        assert(answer.features[i==0 ? 0 : i-1]==8);
+        int index=i==0 ? 0 : i-1;
+        assert(answer.features[index]==8);
+        answer.hostQueries=answer.requested;
+        reply[2]=8; reply[3]=12; reply[4]=3; reply[5]=3;
+        received(&answer,0,NULL,kIOHIDReportTypeInput,17,reply,20);
+        assert(answer.channels[index]==0);
+        reply[5]=0;
+        received(&answer,0,NULL,kIOHIDReportTypeInput,17,reply,20);
+        assert(answer.channels[index]==1);
     }
     assert(combineResults(2, 0x21)==4);
     assert(combineResults(1, 0)==1);

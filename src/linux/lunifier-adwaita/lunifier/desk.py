@@ -1,9 +1,11 @@
-"""Lunifier 3.0 RC9. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC10. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
 from pathlib import Path
 import threading
+import time
+from .easy_switch import Listener
 import tempfile
 import gi
 gi.require_version("Gtk", "4.0")
@@ -81,7 +83,7 @@ class Page(Gtk.ScrolledWindow):
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC9", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC10", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -89,7 +91,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.detector = None
         self.busy = False
         self.closed = False
-        self.connect("close-request", self.close_desk)
+        self.listener = self.retiring = None
+        self.blocked = False
+        self.quiet_until = 0
+        self.quitting = False
+        self.connect("close-request", self.request_close)
         self.set_size_request(320, 320)
         self.stack = Adw.ViewStack()
         self.sidebar = Gtk.ListBox(css_classes=["navigation-sidebar"])
@@ -200,6 +206,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.provider = combo(self.connections, "Connection", ["Automatic · all Logitech devices", "Logi Bolt",
                                     "Unifying", "Bluetooth only", "USB receivers only", "Solaar"])
         self.provider.set_use_subtitle(True)
+        self.follow = self.toggle(hardware, cfg, "follow", "Follow Easy-Switch")
+        self.follow.set_subtitle("Use a supported device’s channel key to switch the others. Match channel numbers on each computer.")
         self.info = Adw.ActionRow(title=notice or "Wake your mouse or keyboard, then check devices.", use_markup=False)
         hardware.add(self.info)
         self.info.connect("notify::title", self.show_message)
@@ -222,10 +230,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.active_area(edge_page, cfg)
         timing = Adw.PreferencesGroup(title="Timing")
         edge_page.add(timing)
+        self.modifier = combo(timing, "Hold at the edge", ["No key required", "Ctrl", "Shift", "Alt", "Super"])
         self.timing(timing, cfg)
         self.peer = self.tracker = self.shortcuts = None
         self.prompt = self.share = False
-        self.tray = LunifierTray(self.present, self.close, self.shortcut)
+        self.tray = LunifierTray(self.present, self.quit_desk, self.shortcut)
         self.tray.toggle = lambda: self.enabled.set_active(not self.enabled.get_active()) if self.enabled.get_sensitive() and not self.busy else None
         handoff = Adw.PreferencesGroup(title="Optional Bluetooth sync",
             description="Pair both computers in Bluetooth settings, then choose Find computers on both. Only paired computers running a search appear here.")
@@ -271,10 +280,10 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.keys = Adw.SwitchRow(title="Global shortcuts")
         self.keys.connect("notify::active", self.toggle_keys)
         appearance.add(self.keys)
-        hide = Adw.ActionRow(title="Hide in system tray", activatable=True)
-        hide.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        hide.connect("activated", self.hide_tray)
-        appearance.add(hide)
+        quit_row = Adw.ActionRow(title="Quit Lunifier", subtitle="Closing the window keeps Lunifier running when a tray is available.", activatable=True)
+        quit_row.add_suffix(Gtk.Image(icon_name="application-exit-symbolic"))
+        quit_row.connect("activated", self.quit_desk)
+        appearance.add(quit_row)
         self.confirm = self.toggle(appearance, cfg, "confirm", "Confirm manual switches", True)
         labels = Adw.ExpanderRow(title="Rename channels")
         group.add(labels)
@@ -287,7 +296,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.diagnostics(page, tab("diagnostics", "Diagnostics", "view-list-symbolic"), combo, cfg)
         self.stack.connect("notify::visible-child-name", self.sync_sidebar)
         self.sync_sidebar()
-        self.settings = [self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
+        self.settings = [self.modifier, self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
         self.rename()
         for entry in self.names:
             entry.connect("changed", self.rename)
@@ -411,9 +420,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 symbol = Gtk.Image(icon_name="input-mouse-symbolic")
             symbol.set_tooltip_text(kind)
             row.add_prefix(symbol)
-            if len(parts)>2 and parts[1].startswith("slot "):
-                row.add_suffix(Gtk.Label(label=parts[1][5:], tooltip_text=parts[1], valign=Gtk.Align.CENTER,
-                                         css_classes=["keycap","heading"]))
+            if len(parts)>2 and parts[-2] in ("Channel 1","Channel 2","Channel 3"):
+                row.set_subtitle(parts[-2])
             self.hardware.add(row)
             self.device_rows.append(row)
 
@@ -592,7 +600,31 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 self.get_clipboard().set(text)
         return False
 
+    def update_listener(self):
+        backend = self.backend()
+        available = type(backend) is Logitech
+        self.follow.set_sensitive(available and not self.busy)
+        wanted = (available and self.follow.get_active() and not self.closed and not self.blocked
+                  and not self.protect_settings and not self.get_application().get_application_id().endswith(".Test"))
+        if self.listener:
+            if wanted and self.listener.backend is backend and self.listener.is_alive():
+                return
+            self.listener.stop.set()
+            self.retiring, self.listener = self.listener, None
+        if wanted:
+            self.listener = Listener(backend, lambda *args: GLib.idle_add(self.physical, *args), self.retiring)
+            self.listener.start()
+
+    def physical(self, listener, source, target, received):
+        if (listener is self.listener and not self.busy and not self.closed and not self.prompt
+                and target != self.home.get_selected()+1 and received >= self.quiet_until
+                and time.monotonic()-received < 0.75):
+            self.quiet_until = received+1.2
+            self.run(lambda: listener.backend.send(target, source=source), listener.backend, physical=True)
+        return False
+
     def switch(self, backend, channel, edge="manual", ratio=0.5):
+        self.quiet_until = time.monotonic()+1.2
         peer = self.peer
         other = self.remote.get_selected() + 1
         sharing = self.share
@@ -632,10 +664,26 @@ class Desk(Adw.ApplicationWindow, Advanced):
             backend.prepare()
         return False
 
+    def request_close(self, *_):
+        if not self.quitting and self.tray.registered:
+            self.hide_tray()
+            return True
+        self.close_desk()
+        return False
+
+    def quit_desk(self, *_):
+        self.quitting = True
+        self.close()
+
     def close_desk(self, *_):
+        if self.closed:
+            return
         if self.preview_timer and not self.closed:
             self.update()
         self.closed = True
+        self.update_listener()
+        if self.retiring:
+            self.retiring.join(timeout=0.6)
         if self.refresh_timer:
             GLib.source_remove(self.refresh_timer)
             self.refresh_timer = 0
@@ -659,6 +707,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.detector.stop()
             self.detector = None
         mode = self.provider.get_selected()
+        self.update_listener()
         here = self.home.get_selected() + 1
         self.connections.set_subtitle("Automatic" if mode == 0 else self.provider.get_selected_item().get_string())
         self.provider.set_sensitive(not self.busy)
@@ -679,7 +728,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         cfg["Connection"] = mode+3 if mode>=3 else mode
         layouts = self.capture_layout(cfg)
         cfg.update({f"name{i}": entry.get_text()[:32] for i, entry in enumerate(self.names)})
-        cfg.update(keys=self.keys.get_active(), confirm=self.confirm.get_active())
+        cfg.update(follow=self.follow.get_active(), keys=self.keys.get_active(), confirm=self.confirm.get_active())
         self.scan.set_sensitive(not self.busy)
         cfg["peer"] = normalize_peer(self.address.get_text())
         cfg["listen"] = self.listen.get_active()
@@ -711,7 +760,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             self.parked = None
         self.enabled.set_subtitle("Edges pointing here are ignored. Other assignments still work." if supported and here in targets else
                                   ("Switch when the pointer reaches an assigned edge." if allowed else "Assign an edge to another channel to get started.") if supported
-                                  else "Enable Lunifier in GNOME Extensions, then reopen this page. Manual switching works without it.")
+                                  else "Enable Lunifier version 17 in GNOME Extensions, then reopen this page. Manual switching works without it.")
         if not allowed:
             self.enabled.set_active(False)
         elif x11 and self.enabled.get_active() and not self.busy and not self.prompt:
@@ -720,6 +769,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
                 active_zone_pct=int(self.span.get_value()), knock_enabled=self.knock.get_active(),
                 knock_timeout_ms=int(self.timeout.get_value()), monitor_configs=layouts,
                 on_trigger_callback=lambda edge, x, y, ratio, mid, *_: GLib.idle_add(self.trigger, detector, layouts.get(str(mid), {}).get("edges", {}).get(edge), edge, ratio, x, y))
+            detector.modifier = self.modifier.get_selected()
             detector.prepare_switch = lambda: GLib.idle_add(self.prepare_switch, detector)
             if self.parked:
                 detector.notify_switched_out(*self.parked)
@@ -766,10 +816,10 @@ class Desk(Adw.ApplicationWindow, Advanced):
         dialog.connect("response", answer)
         dialog.present(self)
 
-    def run(self, action, repeat_backend=None):
+    def run(self, action, repeat_backend=None, physical=False):
         if self.busy or self.closed:
             return
-        if repeat_backend and not self.repeat.get_active():
+        if repeat_backend and not physical and not self.repeat.get_active():
             self.enabled.set_active(False)
         self.keep_result = repeat_backend is not None
         self.refresh_generation += 1
@@ -794,7 +844,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
             if lines and all(" · " in line for line in lines):
                 self.show_devices(lines)
                 self.info.set_title("No devices responded. See Diagnostics." if not self.device_rows else
-                                    "Some devices didn’t respond. See Diagnostics." if len(self.device_rows)<len(lines) else
+                                    "Some devices didn’t respond. See Diagnostics." if self.keep_result and len(self.device_rows)<len(lines) else
                                     "Switch requested" if lines[0].endswith("Sent") else "Ready")
             else:
                 self.show_devices([])

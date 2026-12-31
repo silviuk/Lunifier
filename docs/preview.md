@@ -1,12 +1,14 @@
-# Lunifier 3.0 RC9 for Windows and Linux
+# Lunifier 3.0 RC10 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
 The dashboard refreshes while visible. Expand **Connection** to override automatic detection or **Advanced timing** to change the cooldown and double-touch settings.
 
-RC9 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
+To switch your mouse with your keyboard, turn on **Follow Easy-Switch** under Devices. This needs a keyboard that reports channel changes. Edges ignore drags automatically. For extra protection, choose a key under **Hold at the edge**. On GNOME Wayland, update the extension to version 17 before turning edges on.
 
-[Read what changed in RC9](desktop-changes.md), including how to recover a layout imported while your laptop was undocked.
+RC10 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
+
+[Read what changed in RC10](desktop-changes.md), including how to recover a layout imported while your laptop was undocked.
 
 ## Set up two computers
 
@@ -27,10 +29,10 @@ Close any running copy before starting. On Windows, keep the suggested **Lunifie
 
 On your first launch of 3.x, Lunifier reads your 2.x settings and leaves the original file alone. It brings over your channels, display layout, edge timing, connection preferences, computer name and compatible startup and appearance settings. Check the layout before turning on screen edges. Bluetooth sync and clipboard sharing stay off until you enable them.
 
-If you’ve already tried 3.x, RC9 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
+If you’ve already tried 3.x, RC10 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
 
-- [**Windows x64 RC9**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.9) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC9 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
-- [**Ubuntu 24.04 and 26.04 RC9**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.9) — In the download folder, run `sudo apt install ./Lunifier-3-rc9-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
+- [**Windows x64 RC10**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.10) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC10 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
+- [**Ubuntu 24.04 and 26.04 RC10**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.10) — In the download folder, run `sudo apt install ./Lunifier-3-rc10-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
 
 ### GNOME Wayland
 
@@ -38,7 +40,7 @@ Both Ubuntu packages include a small GNOME Shell extension. Sign out and back in
 
 If you want edges ready at sign-in, choose **Launch at sign-in** and **Enable configured edges on launch**. Lunifier waits up to ten seconds for the extension. If you enable the extension later or change displays, check your layout and turn edges on again.
 
-For faster switching, make sure GNOME has loaded version 16 of the extension. Clipboard sharing requires the standard package. You can check with `gnome-extensions info lunifier@silviuk.github.io`. If you installed an earlier ZIP in your home folder, update it with `gnome-extensions install --force lunifier@silviuk.github.io.zip` and sign out and back in.
+For edge switching, make sure GNOME has loaded version 17 of the extension. Clipboard sharing requires the standard package. You can check with `gnome-extensions info lunifier@silviuk.github.io`. If you installed an earlier ZIP in your home folder, update it with `gnome-extensions install --force lunifier@silviuk.github.io.zip` and sign out and back in.
 
 Connect the computers under **Bluetooth sync**, then turn on **Share plain text after switching** on both. Choose **Allow** in GNOME only when you just requested sharing. You can cancel and still switch devices and align the pointer. The extension skips oversized text and clipboard formats marked as sensitive. Some password managers copy ordinary text, so turn sharing off before copying secrets.
 

@@ -1,4 +1,18 @@
-# Desktop changes in RC8 and RC9
+# Desktop changes
+
+## What changed in RC10
+
+Press **2** on a supported keyboard and your mouse can follow it to computer 2. Use matching channels on both devices, set **This computer** and turn on **Follow Easy-Switch** under Devices on each computer. It starts off. Use Automatic to include both paired and receiver devices. On Linux, select a built-in connection instead of Solaar. On Mac, use all receiver slots.
+
+The device must send a channel announcement or a supported key press before disconnecting. Some mice can follow a keyboard even though their own channel button sends no notification. Wake your devices and give Lunifier a few seconds to detect them. A physical switch works independently of edge switching and sends no clipboard or pointer data. Lunifier skips the device that sent the event.
+
+Lunifier ignores edges while you drag. To require a key, choose **Hold at the edge** and press it before you reach the edge. Keep it down through the delay. If you drop a file at the edge or release the key early, move away and try again. GNOME Wayland needs extension version 17.
+
+The dashboard now shows the channel reported by each device, when available. Closing the window keeps the app in the tray when the desktop has one. Look for the new Lunifier icon there.
+
+### Implementation notes
+
+The independent MIT implementation uses local HID++ reports. Protocol references include [CHANGE_HOST](https://openlogi.org/hidpp/features/x1814-change-host), [special key reporting](https://openlogi.org/hidpp/features/x1b04-special-keys-mse-buttons) and the [Logitech control ID list](https://github.com/pwr-Solaar/Solaar/blob/master/lib/logitech_receiver/special_keys.py). Lunifier requests temporary reporting only for supported host keys, leaves normal key actions intact and tries to undo its own subscriptions when stopped. A disconnected device may be unreachable. Lunifier never uses a network connection for switching.
 
 ## What changed in RC9
 
@@ -10,7 +24,9 @@ When importing a 2.x layout on Windows or Linux, you can reconnect a missing dis
 
 ## Getting started
 
-Set **This computer** on the dashboard. Under **Screen edges**, pick another channel beside the display preview. Turn on **Edge switching** from the dashboard or tray. Switching works offline. A channel name belongs to one installation and labels the dashboard, tray and destination menus. A numbered receiver badge identifies a device on a receiver, independently of its Easy-Switch channel.
+Set **This computer** on the dashboard. Under **Screen edges**, pick another channel beside the display preview. Turn on **Edge switching** from the dashboard or tray. Switching works offline. A channel name belongs to one installation and labels the dashboard, tray and destination menus. The **Channel** badge shows the Easy-Switch channel the device reports. If a device doesn’t report its channel, Lunifier leaves the badge out. A receiver slot in Diagnostics identifies a paired device. Two devices in different slots can both be on channel 1.
+
+When a tray is available, closing the window leaves switching and shortcuts running. Click the tray icon or launch Lunifier again to reopen it. Choose **Quit Lunifier** to stop it. On GNOME without a tray host, closing the window quits the app.
 
 ## Optional Bluetooth sync
 

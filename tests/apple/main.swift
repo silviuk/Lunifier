@@ -87,3 +87,12 @@ precondition([retry.nextDelay(),retry.nextDelay(),retry.nextDelay(),retry.nextDe
 retry.connected()
 precondition(retry.nextDelay()==3)
 print("Startup, disconnected display, channel names and reconnect checks passed")
+
+var guarded = EdgeGate()
+precondition(guarded.sample(touch,at:.zero,now:0)==nil)
+precondition(guarded.sample(touch,at:.zero,now:0.36,allowed:false)==nil)
+precondition(guarded.sample(touch,at:.zero,now:1)==nil)
+precondition(guarded.sample(touch,at:.zero,now:2)==nil)
+_ = guarded.sample(nil,at:CGPoint(x:51,y:0),now:3)
+precondition(guarded.sample(touch,at:.zero,now:4)==nil)
+precondition(guarded.sample(touch,at:.zero,now:4.36)==2)

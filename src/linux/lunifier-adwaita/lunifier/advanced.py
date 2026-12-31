@@ -219,7 +219,9 @@ class Advanced:
             if self.bridge:
                 self.bridge.resume_until = 0
             self.enabled.set_active(False)
-            if params.unpack()[0]:
+            self.blocked = bool(params.unpack()[0])
+            self.update_listener()
+            if self.blocked:
                 self.link.set_active(False)
             if not params.unpack()[0]:
                 self.queue_refresh()
@@ -513,7 +515,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         about = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER)
         about.append(Gtk.Image(icon_name="lunifier", pixel_size=56))
-        about.append(Gtk.Label(label="Lunifier 3.0 RC9", css_classes=["title-2"]))
+        about.append(Gtk.Label(label="Lunifier 3.0 RC10", css_classes=["title-2"]))
         about.append(Gtk.Label(label="Silviu Vlasceanu · MIT License", css_classes=["dim-label"]))
         about.append(Gtk.LinkButton(uri="https://silviuk.github.io/Lunifier/", label="Lunifier website"))
         page.add(about)

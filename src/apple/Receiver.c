@@ -1,6 +1,8 @@
 #include "Receiver.h"
 #include <IOKit/hid/IOHIDManager.h>
 #include <string.h>
+#include <IOKit/IOKitLib.h>
+#include <stdatomic.h>
 
 static int property(IOHIDDeviceRef d, CFStringRef key) {
     CFTypeRef value = IOHIDDeviceGetProperty(d, key);
@@ -16,21 +18,30 @@ typedef struct {
     bool direct;
     unsigned requested, answered;
     uint8_t features[6];
+    unsigned hostQueries, hostReplies;
+    uint8_t channels[6];
 } Answers;
 static void received(void *context, IOReturn code, void *sender, IOHIDReportType type,
                      uint32_t reportID, uint8_t *bytes, CFIndex count) {
     Answers *a = context;
     if (code || type!=kIOHIDReportTypeInput || reportID!=17 || count!=20 ||
-        bytes[0]!=17 || bytes[2] || bytes[3]!=13 || !bytes[4] || bytes[4]==255) return;
+        bytes[0]!=17) return;
     if (a->direct ? bytes[1]!=255 : (bytes[1]<1 || bytes[1]>6)) return;
     int index=a->direct ? 0 : bytes[1]-1;
     unsigned bit=1u<<index;
+    if (bytes[3]==12 && (a->hostQueries & bit) && !(a->hostReplies & bit) &&
+        bytes[2]==a->features[index] && bytes[4]<=3 && bytes[5]<bytes[4]) {
+        a->channels[index]=bytes[5]+1;
+        a->hostReplies |= bit;
+        return;
+    }
+    if (bytes[2] || bytes[3]!=13 || !bytes[4] || bytes[4]==255) return;
     if (!(a->requested & bit) || (a->answered & bit)) return;
     a->features[index]=bytes[4];
     a->answered |= bit;
 }
 
-static int useDevice(IOHIDDeviceRef target, int channel, int selected, bool direct) {
+static int useDevice(IOHIDDeviceRef target, int channel, int selected, bool direct, uint8_t channels[6]) {
     if (IOHIDDeviceOpen(target,0)!=kIOReturnSuccess) return -1;
     uint8_t input[128]={0};
     Answers answers={.direct=direct};
@@ -40,19 +51,25 @@ static int useDevice(IOHIDDeviceRef target, int channel, int selected, bool dire
     bool failed=false;
     unsigned sent=0;
     for (int i=0;i<(direct ? 1 : 6);i++) {
-        if(!direct && selected && selected!=i+1) continue;
+        // A negative selection excludes the device that sent the notification.
+        if(!direct && selected && (selected<0 ? -selected==i+1 : selected!=i+1)) continue;
         uint8_t query[20]={17,direct ? 255 : (uint8_t)(i+1),0,13,24,20};
         if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20)) failed=true;
         else answers.requested |= 1u<<i;
     }
     CFAbsoluteTime end=CFAbsoluteTimeGetCurrent()+0.25;
-    while(sent!=answers.requested && CFAbsoluteTimeGetCurrent()<end) {
+    while((sent!=answers.requested || answers.hostQueries!=answers.hostReplies) && CFAbsoluteTimeGetCurrent()<end) {
         CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,true);
         for(int i=0;i<6;i++) {
             unsigned bit=1u<<i;
             if(!(answers.answered & bit) || (sent & bit)) continue;
             sent |= bit;
-            if(!channel)continue;
+            if(!channel) {
+                // Optional getHostInfo on the same connection. Never hold up a switch.
+                uint8_t query[20]={17,direct ? 255 : (uint8_t)(i+1),answers.features[i],12};
+                if(!IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,query,20))answers.hostQueries |= bit;
+                continue;
+            }
             uint8_t command[20]={17,direct ? 255 : (uint8_t)(i+1),answers.features[i],29,(uint8_t)(channel-1)};
             if(IOHIDDeviceSetReport(target,kIOHIDReportTypeOutput,17,command,20))failed=true;
         }
@@ -60,6 +77,7 @@ static int useDevice(IOHIDDeviceRef target, int channel, int selected, bool dire
     IOHIDDeviceRegisterInputReportCallback(target,input,sizeof input,NULL,NULL);
     IOHIDDeviceUnscheduleFromRunLoop(target,loop,kCFRunLoopDefaultMode);
     IOHIDDeviceClose(target,0);
+    memcpy(channels,answers.channels,sizeof answers.channels);
     return failed ? -3 : (int)sent;
 }
 
@@ -78,13 +96,14 @@ static int combineResults(int paired, int slots) {
     return paired + __builtin_popcount((unsigned)slots);
 }
 
-typedef int (*SendDevice)(IOHIDDeviceRef,int,int,bool);
+typedef int (*SendDevice)(IOHIDDeviceRef,int,int,bool,uint8_t *);
 static int dispatchDevices(int channel, int family, int selected, IOHIDDeviceRef *paired, int pairedCount,
                            IOHIDDeviceRef target, SendDevice send, DeviceReport report, void *context) {
     int result=0;
     bool partial=false;
     for(int i=0;i<pairedCount;i++) {
-        int value=send(paired[i],channel,0,true);
+        uint8_t channels[6]={0};
+        int value=send(paired[i],channel,0,true,channels);
         if(value<0 || (channel && !value))partial=true;
         if(value<=0)continue;
         result+=value;
@@ -93,25 +112,32 @@ static int dispatchDevices(int channel, int family, int selected, IOHIDDeviceRef
             CFTypeRef product=IOHIDDeviceGetProperty(paired[i],CFSTR(kIOHIDProductKey));
             if(product && CFGetTypeID(product)==CFStringGetTypeID() &&
                !CFStringGetCString((CFStringRef)product,name,sizeof name,kCFStringEncodingUTF8)) name[0]=0;
-            report(context,name[0]?name:"Logitech device","Bluetooth",0,value);
+            report(context,name[0]?name:"Logitech device","Bluetooth",0,value,channels[0]);
         }
     }
     if(target) {
-        int slots=send(target,channel,family==4 ? 0 : selected,false);
+        uint8_t channels[6]={0};
+        int slots=send(target,channel,family==4 && selected>=0 ? 0 : selected,false,channels);
         if(slots<0 || (channel && !slots && result))partial=true;
         if(report && slots>0) {
             int pid=property(target,CFSTR(kIOHIDProductIDKey));
             const char *type=(pid==0xc548 || pid==0xc547)?"Bolt":"Unifying";
             for(int i=1;i<=6;i++)
-                if(slots & (1<<(i-1)))report(context,"Receiver",type,i,slots);
+                if(slots & (1<<(i-1)))report(context,"Receiver",type,i,slots,channels[i-1]);
         }
         result=family==4 ? combineResults(result,slots) : slots;
     }
     return partial ? -3 : result;
 }
 
-int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, DeviceReport report, void *context) {
-    if (channel<0 || channel>3 || family<0 || family>4 || selected<0 || selected>6) return -1;
+static uint64_t deviceID(IOHIDDeviceRef device) {
+    uint64_t service=0;
+    IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device), &service);
+    return service;
+}
+
+static int enumerate(int channel, int family, int selected, DeviceReport report, void *context,
+                     uint64_t origin, int sourceSlot, IOHIDDeviceRef *paired, int *watchCount) {
     IOHIDManagerRef manager = IOHIDManagerCreate(NULL,0);
     if (!manager) return -1;
     int vendor = 0x046d;
@@ -123,7 +149,7 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
     CFRelease(vid);
     CFSetRef devices=IOHIDManagerCopyDevices(manager);
     int result=-1;
-    IOHIDDeviceRef target=NULL, paired[128];
+    IOHIDDeviceRef target=NULL;
     int pairedCount=0;
     if (!devices || CFSetGetCount(devices)>128) goto done;
     const void *list[128];
@@ -132,6 +158,10 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
         IOHIDDeviceRef device=(IOHIDDeviceRef)list[i];
         int pid=property(device,CFSTR(kIOHIDProductIDKey));
         if (property(device,CFSTR(kIOHIDVendorIDKey))!=vendor) continue;
+        if (origin && deviceID(device)==origin) {
+            if(sourceSlot==255) continue;
+            selected=-sourceSlot;
+        }
         if((family==3 || family==4) && directDevice(device,pid)) {
             paired[pairedCount++]=device;
             continue;
@@ -144,12 +174,27 @@ int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, Dev
         if(target) { result=-2; goto done; }
         target=device;
     }
-    result=dispatchDevices(channel,family,selected,paired,pairedCount,target,useDevice,report,context);
+    if(watchCount) {
+        if(target) paired[pairedCount++]=target;
+        for(int i=0;i<pairedCount;i++) CFRetain(paired[i]);
+        *watchCount=pairedCount;
+        result=0;
+    } else result=dispatchDevices(channel,family,selected,paired,pairedCount,target,useDevice,report,context);
 done:
     if(devices) CFRelease(devices);
     CFRelease(manager);
     return result;
 }
+
+int32_t lunifier_receiver(int32_t channel, int32_t family, int32_t selected, DeviceReport report,
+                          void *context, uint64_t origin, int32_t sourceSlot) {
+    if(channel<0 || channel>3 || family<0 || family>4 || selected<0 || selected>6) return -1;
+    if(origin && sourceSlot!=255 && (sourceSlot<1 || sourceSlot>6)) return -1;
+    IOHIDDeviceRef paired[128];
+    return enumerate(channel,family,selected,report,context,origin,sourceSlot,paired,NULL);
+}
+
+#include "EasySwitch.h"
 
 #include <Carbon/Carbon.h>
 

@@ -42,11 +42,18 @@ sealed partial class PanelView {
         t.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
         return t;
     }
+    Image Logo(int size) {
+        var logo=new Image{Width=size,Height=size};
+        var light=new SvgImageSource(new Uri("ms-appx:///marks/lunifier-light.svg"));
+        var dark=new SvgImageSource(new Uri("ms-appx:///marks/lunifier-dark.svg"));
+        paint.Add(()=>logo.Source=Dark?dark:light);
+        return logo;
+    }
     void BuildShell() {
         Root.RowDefinitions.Add(new(){Height=GridLength.Auto});
         Root.RowDefinitions.Add(new());
         var brand=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,VerticalAlignment=VerticalAlignment.Center};
-        brand.Children.Add(new Image{Source=new BitmapImage(new Uri("ms-appx:///icon.png")),Width=23,Height=23});
+        brand.Children.Add(Logo(23));
         brand.Children.Add(Title("Lunifier",15));
         brand.Children.Add(edgeSummary);
         titleBar.Children.Add(brand);
@@ -240,12 +247,13 @@ sealed partial class PanelView {
         box.SelectedIndex=firstTarget.SelectedIndex+1;
         Select(1);
     }
-    void ShowResults(string message) {
+    void ShowResults(string message,bool switching=false) {
         deviceRows.Children.Clear();
         var lines=message.Split('\n');
         if(!IsLogitech || lines.Any(line=>!line.Contains(" · "))) {status.Text=message;return;}
         foreach(var line in lines){
             var parts=line.Split(" · ");
+            if(parts[^1] is "Ready" or "Sent")Lunifier.Windows.Core.AppLogger.LogDebug("Devices",line);
             if(parts[^1] is not ("Ready" or "Sent")){
                 Lunifier.Windows.Core.AppLogger.Log("Devices",line);
                 continue;
@@ -266,18 +274,19 @@ sealed partial class PanelView {
             title.VerticalAlignment=VerticalAlignment.Center;
             Grid.SetColumn(title,1);
             row.Children.Add(title);
-            if(parts.Length>3 && parts[2].StartsWith("slot ")){
-                var key=new Border{Child=Title(parts[2][5..],14),Padding=new Thickness(9,3,9,3),
-                    CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=Muted};
-                ToolTipService.SetToolTip(key,parts[2]);
-                AutomationProperties.SetName(key,parts[2]);
+            if(parts.Length>3 && parts[^2] is "Channel 1" or "Channel 2" or "Channel 3"){
+                var key=new Border{Child=Title(parts[^2],13),Padding=new Thickness(9,3,9,3),
+                    VerticalAlignment=VerticalAlignment.Center,CornerRadius=new CornerRadius(8),BorderThickness=new Thickness(1),BorderBrush=Muted};
+                ToolTipService.SetToolTip(key,"Current Easy-Switch channel reported by this device");
+                AutomationProperties.SetName(key,parts[^2]);
                 Grid.SetColumn(key,2);
                 row.Children.Add(key);
             }
             deviceRows.Children.Add(row);
         }
         status.Text=deviceRows.Children.Count==0?"No devices responded. Wake them and try again. See Diagnostics for details.":
-            deviceRows.Children.Count!=lines.Length?"Some devices didn’t respond. See Diagnostics for details.":
+            deviceRows.Children.Count!=lines.Length && switching?"Some devices didn’t respond. See Diagnostics for details.":
+            lines.Any(line=>line.EndsWith(" · Access denied"))?"Some devices need access. See Diagnostics for details.":
             lines.Any(line=>line.EndsWith("Sent"))?"Switch requested":"Ready";
     }
     void AddEdgeMap() {
