@@ -128,7 +128,7 @@ private final class ScanReport {
                 sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
             }
             devices = rows
-            if count<=0 && channel != 0 { monitor.stop() }
+            // A sleeping receiver slot must not turn off automatic rearming.
             monitor.paused = false
             switch count {
             case -3: status = "Some devices may have switched. Check each device before retrying."
@@ -395,7 +395,7 @@ struct DeskView: View {
             }
         }
         Section("About") {
-            LabeledContent("Lunifier", value: "3.0 Preview 13")
+            LabeledContent("Lunifier", value: "3.0 RC4")
             Link("GitHub and Support", destination: URL(string:"https://github.com/silviuk/Lunifier")!)
         }
     }

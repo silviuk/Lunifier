@@ -26,6 +26,10 @@ enum Desk {
 struct Layout: Codable {
     var enabled = true
     var channels = [0,0,0,0]
+    var sample: Bool { enabled && channels == [0,0,0,0] }
+    func highlights(home: Int) -> [Int] {
+        (0..<4).filter { sample || target($0, home: home) != nil }
+    }
     func target(_ edge: Int, home: Int) -> Int? {
         guard enabled, channels.indices.contains(edge), (1...3).contains(home),
               Desk.allowed(channels[edge],home:home) else { return nil }

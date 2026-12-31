@@ -25,10 +25,27 @@ jobs:
           brew install xcodegen
           xcodegen generate
           xcodebuild -quiet -scheme LunifierMac -configuration Debug -destination 'platform=macOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
-          ditto -c -k --keepParent out/Build/Products/Debug/LunifierMac.app Mac.zip
+      - name: Package universal macOS release build
+        run: |
+          xcodebuild -quiet -scheme LunifierMac -configuration Release -destination 'platform=macOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
+          app=out/Build/Products/Release/LunifierMac.app
+          lipo "$app/Contents/MacOS/LunifierMac" -verify_arch arm64 x86_64
+          mkdir -p Lunifier.iconset "$app/Contents/Resources"
+          for size in 16 32 128 256 512; do
+            for scale in 1 2; do
+              suffix=""
+              if [[ "$scale" == 2 ]]; then suffix="@2x"; fi
+              px=$((size*scale))
+              sips -z "$px" "$px" ../windows/Lunifier.Windows/Resources/icon.png --out "Lunifier.iconset/icon_${size}x${size}${suffix}.png" >/dev/null
+            done
+          done
+          iconutil -c icns Lunifier.iconset -o "$app/Contents/Resources/Lunifier.icns"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          ditto -c -k --keepParent "$app" Lunifier-3.0.0-rc.4-macOS-universal.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: apple-preview
+          name: macOS-universal
           path: src/apple/*.zip
       - name: Check macOS launch in both appearances
         run: |

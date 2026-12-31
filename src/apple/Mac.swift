@@ -86,13 +86,13 @@ import ServiceManagement
         timer=tick
         RunLoop.main.add(tick,forMode:.common)
     }
-    func preview(home:Int, span:Double) {
+    func preview(home:Int, span:Double, display:String) {
         for bar in bars { bar.orderOut(nil) }
         bars=[]
-        for screen in screens {
-            guard let layout=layouts[Self.id(screen)] else { continue }
+        for screen in screens where Self.id(screen) == display {
+            let layout = layouts[display] ?? Layout()
             let f=screen.frame, h=f.height*span/100, w=f.width*span/100
-            for edge in 0..<4 where layout.target(edge,home:home) != nil {
+            for edge in layout.highlights(home:home) {
                 let frame=edge<2 ? NSRect(x:edge==0 ? f.minX : f.maxX-5,y:f.midY-h/2,width:5,height:h) :
                     NSRect(x:f.midX-w/2,y:edge==2 ? f.maxY-5 : f.minY,width:w,height:5)
                 let panel=NSPanel(contentRect:frame,styleMask:[.borderless,.nonactivatingPanel],backing:.buffered,defer:false)
@@ -171,10 +171,32 @@ struct EdgeSettings: View {
                 }
                 edgeMenu(3)
             }.padding(.vertical, 6).disabled(!layout.wrappedValue.enabled)
-            Button("Preview active edges") { monitor.preview(home:home,span:span) }.disabled(!ready)
+        }.disabled(monitor.armed || model.busy)
+        Section("Active Area") {
+            let sides = layout.wrappedValue.highlights(home: home)
+            let frame = monitor.screens.first { EdgeMonitor.id($0) == id }?.frame
+            let aspect = min(3.5, max(0.55, (frame?.width ?? 16) / max(1, frame?.height ?? 9)))
+            let w = min(200, 120 * aspect), h = min(120, 200 / aspect)
+            ZStack {
+                RoundedRectangle(cornerRadius: 7).stroke(.secondary,lineWidth:2)
+                Text("\(Int(span))%").font(.title2.monospacedDigit())
+                ForEach(sides, id: \.self) { side in
+                    Capsule().fill(Color.accentColor)
+                        .frame(width:side < 2 ? 6 : w*span/100, height:side < 2 ? h*span/100 : 6)
+                        .offset(x:side == 0 ? -w/2 : side == 1 ? w/2 : 0,
+                                y:side == 2 ? -h/2 : side == 3 ? h/2 : 0)
+                }
+            }.frame(width:w,height:h).frame(maxWidth:.infinity).padding(.vertical,8)
+            Slider(value:$span,in:10...100,step:5) { Text("Active length") }
+                .onChange(of:span) { _, value in monitor.preview(home:home,span:value,display:id) }
+            if layout.wrappedValue.sample {
+                Text("Sample only. Choose a destination above to use an edge.").foregroundStyle(.secondary)
+            }
+            Button(layout.wrappedValue.sample ? "Preview all four edges" : "Preview active edges") {
+                monitor.preview(home:home,span:span,display:id)
+            }.disabled(sides.isEmpty)
         }.disabled(monitor.armed || model.busy)
         Section("Timing") {
-            Slider(value:$span,in:10...100,step:5) { Text("Active center · \(Int(span))%") }
             Slider(value:$dwell,in:50...1500,step:25) { Text("Delay · \(Int(dwell)) ms") }
             Slider(value:$cooldown,in:200...5000,step:100) { Text("Cooldown · \(Int(cooldown)) ms") }
             Toggle("Require two separate touches",isOn:$twice)

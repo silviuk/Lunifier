@@ -1,5 +1,9 @@
 import Foundation
 import CoreGraphics
+precondition(Layout().highlights(home:1)==[0,1,2,3])
+precondition(!Desk.canArm(home:1,displays:["a"],layouts:["a":Layout()]))
+precondition(Layout(enabled:false).highlights(home:1).isEmpty)
+precondition(Layout(channels:[0,2,0,1]).highlights(home:1)==[1])
 
 precondition(Desk.slots(33)==[1,6] && Desk.slots(-1).isEmpty)
 let frame = CGRect(x:-100,y:0,width:100,height:100)
