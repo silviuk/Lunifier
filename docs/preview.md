@@ -1,4 +1,4 @@
-# Lunifier 3.0 RC5 for Windows and Linux
+# Lunifier 3.0 RC6 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -17,10 +17,14 @@ Give your computers short names under **Settings → Channel names**. In **Scree
 
 ## Install Lunifier
 
-Close any running copy before starting. RC5 upgrades the 2.2.5 Windows setup or Ubuntu package in place. The Microsoft Store copy is separate. It keeps your 3.x settings and leaves your 2.x settings available under **Settings → Import 2.x layout and timing**. Review your displays before enabling edges. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version. macOS is deferred.
+Close any running copy before starting. RC6 upgrades the 2.2.5 Windows setup or Ubuntu package in place. The Microsoft Store copy is separate. [2.2.5](https://github.com/silviuk/Lunifier/releases/tag/v2.2.5) remains the stable version.
 
-- [**Windows x64 RC5**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.5) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC5 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
-- [**Ubuntu 24.04 and 26.04 RC5**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.5) — In the download folder, run `sudo apt install ./Lunifier-3-rc5-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
+On your first launch of 3.x, Lunifier reads your 2.x settings and leaves the original file alone. It brings over your channels, display layout, edge timing, connection preferences, computer name and compatible startup and appearance settings. Check the layout before turning on screen edges. Bluetooth sync and clipboard sharing stay off until you enable them.
+
+If you’ve already tried 3.x, RC6 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
+
+- [**Windows x64 RC6**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.6) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC6 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
+- [**Ubuntu 24.04 and 26.04 RC6**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.6) — In the download folder, run `sudo apt install ./Lunifier-3-rc6-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
 
 ### GNOME Wayland
 

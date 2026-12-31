@@ -324,3 +324,55 @@ with patch.dict(os.environ, {"WAYLAND_DISPLAY":"test","LUNIFIER_NO_BTSYNC":"0"})
     desk.close_desk()
     desk.destroy()
 print("Wayland startup, stale reply and session guard passed")
+
+# First launch after upgrading, then restart with a changed 2.x file.
+with tempfile.TemporaryDirectory() as folder, patch("lunifier.desk.PATH",Path(folder)/"desk.json"):
+    current = Path(folder)/"desk.json"
+    old = Path(config.name)/"lunifier/config.json"
+    for disabled in ("0","1"):
+        os.environ["LUNIFIER_NO_BTSYNC"] = disabled
+        old.write_text(json.dumps({"my_channel":2,"target_channel":3,"host_name":"Office",
+            "connection_support":"unifying","bt_peer_address":"10-23-45-67-89-ab","bt_rfcomm_port":8,
+            "monitor_configs":{"1":{"enabled":False,"edges":{"right":3}}},
+            "edge_channels":{"left":3,"right":None},"theme":"dark","log_level":"debug",
+            "hold_delay_ms":225,"border_active_zone_pct":80,"start_minimized":True,
+            "bt_p2p_enabled":True,"sync_clipboard":True,"resume":True,"listen":True}))
+        original = old.read_bytes()
+        first = Desk(app)
+        assert first.home.get_selected()==1 and first.remote.get_selected()==2
+        assert first.provider.get_selected()==5 and first.theme.get_selected()==2
+        assert first.delay.get_value()==225 and first.span.get_value()==80
+        assert first.edges[0].get_selected()==3 and not first.maps["1"]["enabled"]
+        assert first.minimized.get_active() and first.level.get_selected()==1
+        assert first.address.get_text()=="10:23:45:67:89:AB" and first.port.get_value()==8
+        assert not any(row.get_active() for row in (first.enabled,first.resume,first.copy,first.link,first.listen))
+        assert not first.share and not first.peer
+        first.home.set_selected(0)
+        first.close_desk()
+        first.destroy()
+        assert original==old.read_bytes() and json.loads(current.read_text())["Connection"]==7
+        old.write_text('{"my_channel":3}')
+        again = Desk(app)
+        assert again.home.get_selected()==0 and again.edges[0].get_selected()==3
+        again.close_desk()
+        again.destroy()
+        current.unlink()
+    old.write_text('{"my_channel":3,"trigger_edge":"bottom","target_channel":1,"connection_support":"bluetooth"}')
+    single = Desk(app)
+    assert single.provider.get_selected()==4 and single.edges[3].get_selected()==1
+    single.close_desk()
+    single.destroy()
+    current.write_text("{bad")
+    damaged = Desk(app)
+    damaged.home.set_selected(1)
+    damaged.close_desk()
+    damaged.destroy()
+    assert current.read_text()=="{bad"
+    current.unlink()
+    old.write_text("{bad")
+    fallback = Desk(app)
+    assert fallback.home.get_selected()==0 and not fallback.enabled.get_active()
+    fallback.close_desk()
+    fallback.destroy()
+    assert old.read_text()=="{bad"
+print("First launch, profile precedence, disabled sync and damaged profiles passed")

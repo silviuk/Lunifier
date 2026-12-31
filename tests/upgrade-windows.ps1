@@ -21,15 +21,53 @@ if (!(Test-Path $run)) { New-Item -Path $run | Out-Null }
 Set-ItemProperty $run Lunifier3Preview "`"$preview\Lunifier3.exe`""
 $settings = "$env:LOCALAPPDATA\Lunifier3\desk.json"
 New-Item -ItemType Directory -Force (Split-Path $settings) | Out-Null
-Set-Content $settings '{"channel":2}'
+Set-Content $settings '{"Home":0,"Theme":1,"Delay":350,"Edges":{},"Provider":0}'
 $hash = (Get-FileHash $settings).Hash
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.5.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.6.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'In-place upgrade failed' }
 $login = Get-ItemProperty $run
 if ($login.Lunifier3Preview -or (Test-Path $shortcut) -or $login.Lunifier -ne "`"$dest\Lunifier.exe`" --minimized") { throw 'Login migration failed' }
 if ((Get-FileHash $settings).Hash -ne $hash) { throw 'Settings changed' }
 $p = Start-Process "$preview\unins000.exe" -WindowStyle Hidden -ArgumentList '/VERYSILENT /NORESTART' -Wait -PassThru
 if ($p.ExitCode -or !(Get-ItemProperty $run).Lunifier) { throw 'Removing RC4 broke startup' }
+$legacy = "$env:APPDATA\Lunifier\config.json"
+New-Item -ItemType Directory -Force (Split-Path $legacy) | Out-Null
+Set-Content $legacy '{"my_channel":2,"target_channel":3,"hold_delay_ms":225,"start_minimized":true,"connection_support":"unifying","sync_clipboard":true,"bt_p2p_enabled":true,"edge_channels":{"left":3},"theme":"dark"}'
+$original = (Get-FileHash $legacy).Hash
+function Invoke-InstalledDesk {
+    $app = Start-Process "$dest\Lunifier.exe" -WindowStyle Hidden -ArgumentList '--gui' -PassThru
+    try {
+        for ($i=0; $i -lt 80; $i++) {
+            Start-Sleep -Milliseconds 250
+            $app.Refresh()
+            if ($app.HasExited) { throw 'Unexpected exit' }
+            if ($app.MainWindowTitle.StartsWith('Lunifier 3') -and (Test-Path $settings)) {
+                if ($Damaged) { return (Get-Content $settings -Raw).Trim() }
+                return (Get-Content $settings -Raw | ConvertFrom-Json)
+            }
+        }
+        throw 'Startup timed out'
+    } finally { if (!$app.HasExited) { $app.Kill(); $app.WaitForExit() } }
+}
+$existing = Invoke-InstalledDesk
+if ($existing.Theme -ne 1 -or $existing.Home -ne 0) { throw 'Existing settings lost' }
+Move-Item -LiteralPath $settings -Destination "$settings.before"
+$first = Invoke-InstalledDesk
+if ($first.Home -ne 1 -or $first.Theme -ne 2 -or $first.Provider -ne 7 -or $first.Remote -ne 2 -or
+    $first.Delay -ne 225 -or $first.Layout.monitor_configs.'0'.edges.left -ne 3 -or !$first.Layout.start_minimized -or
+    $first.Resume -or $first.Listen -or $first.Layout.sync_clipboard -or $first.Layout.bt_p2p_enabled) { throw 'First launch migration failed' }
+if ((Get-FileHash $legacy).Hash -ne $original) { throw 'Changed 2.x settings' }
+Set-Content $legacy '{"my_channel":1}'
+if ((Invoke-InstalledDesk).Home -ne 1) { throw 'Reimported on restart' }
+Set-Content $settings '{bad'
+$Damaged = $true
+if ((Invoke-InstalledDesk) -ne '{bad') { throw 'Overwrote damaged profile' }
+$Damaged = $false
+Move-Item -LiteralPath $settings -Destination "$settings.damaged"
+Set-Content $legacy '{bad'
+$fallback = Invoke-InstalledDesk
+if ($fallback.Home -ne 0 -or $fallback.Resume -or (Get-Content $legacy) -ne '{bad') { throw 'Unsafe legacy fallback' }
+Write-Host 'First launch migration, consent defaults, damaged files and profile precedence passed'
 $p = Start-Process "$dest\Lunifier.exe" -WindowStyle Hidden -ArgumentList '--smoke' -PassThru
 if (!$p.WaitForExit(30000) -or $p.ExitCode) { throw 'Upgraded launch failed' }
 Write-Host '2.2.5 and RC4 upgrade, login, settings, RC4 uninstall and WinUI smoke passed'

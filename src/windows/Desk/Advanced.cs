@@ -3,7 +3,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.Win32;
 using Lunifier.Windows.Config;
 using Lunifier.Windows.Core;
-using System.Text.Json;
 using System.Runtime.InteropServices;
 using Windows.ApplicationModel.DataTransfer;
 
@@ -141,8 +140,7 @@ sealed partial class PanelView {
     void Import() {
         if(busy || Testing)return;
         try {
-            var file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Lunifier","config.json");
-            var cfg=JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(file))??throw new InvalidDataException();
+            var cfg=ReadLegacy(legacyPath,out _);
             enabled.IsOn=false; linkToggle.IsOn=false; resume.IsOn=false;
             outputs.Clear(); Restore(cfg,true); Update();
             status.Text="Imported 2.x layout and timing. Review each display before enabling edges.";
@@ -204,7 +202,7 @@ sealed partial class PanelView {
         row.Children.Add(ActionButton("Copy logs",()=>CopyText(logs.Text)));
         row.Children.Add(ActionButton("Clear view",()=>logs.Text=""));
         body.Children.Add(row);
-        body.Children.Add(Label("Lunifier 3.0 RC5 · Silviu Vlasceanu · MIT"));
+        body.Children.Add(Label("Lunifier 3.0 RC6 · Silviu Vlasceanu · MIT"));
         body.Children.Add(new HyperlinkButton{Content="GitHub and support",NavigateUri=new Uri("https://github.com/silviuk/Lunifier")});
     }
     void CopyText(string text) {

@@ -1,9 +1,10 @@
-"""Lunifier 3.0 RC5. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC6. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
 from pathlib import Path
 import threading
+import tempfile
 import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
@@ -22,12 +23,54 @@ WAYLAND_SHARING = "Allow in GNOME for this connection only. Text can include pas
 EDGES = ("Left", "Right", "Top", "Bottom")
 
 
-from .advanced import Advanced, action
+from .advanced import Advanced, action, read_legacy
+
+
+def migrate_settings(raw):
+    # Only carry over compatible fields. Sharing and edge activation need fresh consent.
+    def number(key, low, high, default):
+        value = raw.get(key)
+        return min(high,max(low,value)) if type(value) is int else default
+
+    mode = {"bluetooth":6,"unifying":7}.get(str(raw.get("connection_support")).lower(),0)
+    if not mode and raw.get("switch_backend") == "solaar":
+        mode = 8
+    peer = normalize_peer(raw["bt_peer_address"]) if isinstance(raw.get("bt_peer_address"),str) else ""
+    cfg = {
+        "This computer":number("my_channel",1,3,1)-1,
+        "Other computer":number("target_channel",1,3,2)-1,
+        "Connection":mode, "peer":peer if valid_peer(peer) else "",
+        "Theme":{"light":1,"dark":2}.get(str(raw.get("theme")).lower(),0),
+        "Logging":{"debug":1,"none":2}.get(str(raw.get("log_level")).lower(),0),
+        "minimized":raw.get("start_minimized") is True,
+        "monitor_configs":raw["monitor_configs"],
+        "hold_delay_ms":number("hold_delay_ms",50,1500,250),
+        "cooldown_ms":number("cooldown_ms",200,5000,500),
+        "border_active_zone_pct":number("border_active_zone_pct",10,100,50),
+        "knock_enabled":raw.get("knock_enabled") is True,
+        "knock_timeout_ms":number("knock_timeout_ms",200,5000,1000),
+        "bt_rfcomm_port":number("bt_rfcomm_port",1,30,5),
+        "sync_cursor_position":raw.get("sync_cursor_position",True) is True,
+    }
+    if isinstance(raw.get("host_name"),str):
+        cfg["host_name"] = raw["host_name"][:48]
+    return cfg
+
+
+def save_settings(cfg):
+    PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=PATH.parent,mode="w",delete=False) as tmp:
+        try:
+            json.dump(cfg,tmp)
+            tmp.close()
+            os.replace(tmp.name,PATH)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
 
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC5", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC6", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -78,12 +121,25 @@ class Desk(Adw.ApplicationWindow, Advanced):
         page = tab("desk", "Dashboard", "user-home-symbolic")
         group = Adw.PreferencesGroup(title="Easy-Switch")
         page.add(group)
+        self.protect_settings = False
+        notice = None
+        cfg = {}
         try:
-            cfg = json.loads(PATH.read_text())
+            cfg = json.loads(PATH.read_text(encoding="utf-8-sig"))
             if not isinstance(cfg, dict):
-                cfg = {}
-        except (OSError, ValueError):
+                raise ValueError
+        except FileNotFoundError:
+            try:
+                cfg = migrate_settings(read_legacy())
+                notice = "Imported your 2.x settings. Check your displays before enabling screen edges."
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError, RecursionError):
+                notice = "Couldn’t import 2.x settings. You can retry in Settings."
+        except (OSError, ValueError, RecursionError):
             cfg = {}
+            self.protect_settings = True
+            notice = "Couldn’t read your settings. Saving is paused to protect the original file."
 
         def combo(group, key, values):
             row = Adw.ComboRow(title=key, model=Gtk.StringList.new(values))
@@ -121,7 +177,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.provider = combo(hardware, "Connection", ["Logitech · all supported devices", "Logi Bolt",
                                     "Unifying", "Huawei WYN · discovery only", "Bluetooth only", "USB receivers only", "Solaar"])
         self.provider.set_use_subtitle(True)
-        self.info = Adw.ActionRow(title="Wake your mouse or keyboard, then check devices.", use_markup=False)
+        self.info = Adw.ActionRow(title=notice or "Wake your mouse or keyboard, then check devices.", use_markup=False)
         hardware.add(self.info)
         self.info.connect("notify::title", self.show_message)
         self.hardware = hardware
@@ -471,8 +527,8 @@ class Desk(Adw.ApplicationWindow, Advanced):
         cfg["peer"] = normalize_peer(self.address.get_text())
         cfg["listen"] = self.listen.get_active()
         try:
-            PATH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            PATH.write_text(json.dumps(cfg))
+            if not self.protect_settings:
+                save_settings(cfg)
         except OSError:
             self.info.set_title("Couldn’t save your layout.")
         targets = [ch for m in layouts.values() if m["enabled"] for ch in m["edges"].values()]

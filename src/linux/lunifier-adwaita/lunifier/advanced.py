@@ -59,6 +59,19 @@ def clean_maps(raw):
     return result
 
 
+def read_legacy():
+    path = Path(GLib.get_user_config_dir()) / "lunifier/config.json"
+    raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(raw,dict) or not any(k in raw for k in ("my_channel","monitor_configs","edge_channels","trigger_edge")):
+        raise ValueError("Unrecognized 2.x settings")
+    maps = clean_maps(raw.get("monitor_configs"))
+    if "0" not in maps:
+        fallback = {raw["trigger_edge"]:raw.get("target_channel",2)} if isinstance(raw.get("trigger_edge"),str) else {}
+        maps.update(clean_maps({"0":{"edges":raw.get("edge_channels",fallback)}}))
+    raw["monitor_configs"] = maps
+    return raw
+
+
 def login_path():
     folder = Path(GLib.get_user_config_dir()) / "autostart"
     current = folder / "lunifier.desktop"
@@ -378,10 +391,7 @@ class Advanced:
             return
         self.stack.set_visible_child_name("desk")
         try:
-            path = Path(GLib.get_user_config_dir()) / "lunifier/config.json"
-            raw = json.loads(path.read_text())
-            if not isinstance(raw, dict):
-                raise ValueError
+            raw = read_legacy()
         except (ValueError,OSError):
             self.info.set_title("Couldn’t load the 2.x settings.")
             return
@@ -391,9 +401,7 @@ class Advanced:
         self.link.set_active(False)
         self.disconnect_peer()
         self.saved_outputs.clear()
-        self.maps = clean_maps(raw.get("monitor_configs"))
-        if "0" not in self.maps:
-            self.maps.update(clean_maps({"0":{"edges":raw.get("edge_channels",{})}}))
+        self.maps = raw["monitor_configs"]
         self.host.set_text(str(raw.get("host_name",socket.gethostname()))[:48])
         if type(raw.get("my_channel")) is int and raw["my_channel"] in (1,2,3):
             self.home.set_selected(raw["my_channel"]-1)
@@ -441,7 +449,7 @@ class Advanced:
         action(group,"Clear view",self.clear_logs)
         group = Adw.PreferencesGroup(title="About")
         diagnostics.add(group)
-        group.add(Adw.ActionRow(title="Lunifier 3.0 RC5",subtitle="Silviu Vlasceanu · MIT"))
+        group.add(Adw.ActionRow(title="Lunifier 3.0 RC6",subtitle="Silviu Vlasceanu · MIT"))
         group.add(Gtk.LinkButton(uri="https://github.com/silviuk/Lunifier", label="GitHub and support"))
         add_log_listener(self.append_log)
 

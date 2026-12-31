@@ -12,7 +12,7 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $rootDir = (Get-Item $scriptDir).Parent.FullName
 $distDir = Join-Path $rootDir "dist"
 if ($Preview3 -and $NoBtSync) { throw "Select No Sync during preview setup" }
-$targetDirName = if ($Preview3) { "rc5-portable" } elseif ($NoBtSync) { "windows-nobtsync" } else { "windows" }
+$targetDirName = if ($Preview3) { "rc6-portable" } elseif ($NoBtSync) { "windows-nobtsync" } else { "windows" }
 $distWindowsDir = Join-Path $distDir $targetDirName
 $editionName = if ($NoBtSync) { "No-BtSync Edition" } else { "Standard Edition" }
 $fileSuffix = if ($NoBtSync) { "-nobtsync" } else { "" }
@@ -35,7 +35,7 @@ if ($NoBtSync) {
     $buildArgs += "-p:DefineConstants=NO_BTSYNC"
 }
 $setupDir = Join-Path $distDir "$targetDirName-thin"
-if ($Preview3) { $setupDir = Join-Path $distDir "rc5-thin" }
+if ($Preview3) { $setupDir = Join-Path $distDir "rc6-thin" }
 # Match DesktopInstalled in installer.iss even when DOTNET_ROOT points to an older SDK.
 & $dotnetExe @buildArgs --self-contained false -p:AppHostDotNetSearch=Global -o $setupDir
 if ($LASTEXITCODE -ne 0) {

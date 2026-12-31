@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC5" };
+        window = new Window { Title = "Lunifier 3.0 RC6" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         if(window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter presenter)
@@ -179,6 +179,42 @@ sealed partial class PanelView
         if(!IsLogitech || channels[home.SelectedIndex].IsEnabled || peer!=null)throw new Exception("Offline mode");
     }
     static readonly string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Lunifier3","desk.json");
+    static readonly string legacyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),"Lunifier","config.json");
+    bool protectSettings;
+
+    static AppConfig ReadLegacy(string file, out int appearance) {
+        using var doc=JsonDocument.Parse(File.ReadAllText(file),new JsonDocumentOptions {
+            AllowTrailingCommas=true,CommentHandling=JsonCommentHandling.Skip });
+        var root=doc.RootElement;
+        if(root.ValueKind!=JsonValueKind.Object || !root.TryGetProperty("my_channel",out _) &&
+            !root.TryGetProperty("monitor_configs",out _) && !root.TryGetProperty("edge_channels",out _) &&
+            !root.TryGetProperty("trigger_edge",out _)) throw new InvalidDataException();
+        var cfg=root.Deserialize<AppConfig>() ?? throw new InvalidDataException();
+        // AppConfig defaults include a right edge. Never invent one for an incomplete file.
+        if(!root.TryGetProperty("edge_channels",out _)) {
+            cfg.EdgeChannels.Clear();
+            if(root.TryGetProperty("trigger_edge",out _) && cfg.TriggerEdge is "left" or "right" or "top" or "bottom")
+                cfg.EdgeChannels[cfg.TriggerEdge]=cfg.TargetChannel;
+        }
+        appearance=root.TryGetProperty("theme",out var theme) ? theme.ToString().ToLowerInvariant() switch {
+            "dark"=>2, "light"=>1, _=>0 } : 0;
+        return cfg;
+    }
+
+    static Prefs? ReadSettings(string current,string legacy,out bool migrated) {
+        migrated=false;
+        try {
+            return JsonSerializer.Deserialize<Prefs>(File.ReadAllText(current)) ?? throw new InvalidDataException();
+        } catch(IOException ex) when(ex is FileNotFoundException or DirectoryNotFoundException) {
+            if(!File.Exists(legacy))return null;
+        }
+        migrated=true;
+        var cfg=ReadLegacy(legacy,out var appearance);
+        var peerAddress=Normalize(cfg.BtPeerAddress??"");
+        int mode=cfg.ConnectionSupport?.ToLowerInvariant() switch {"bluetooth"=>6,"unifying"=>7,_=>0};
+        return new Prefs(Math.Clamp(cfg.MyChannel,1,3)-1,appearance,cfg.HoldDelayMs,new(),mode,
+            ValidPeer(peerAddress)?peerAddress:"",Math.Clamp(cfg.TargetChannel,1,3)-1,cfg);
+    }
     record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false);
 
     static readonly DataTemplate choiceText=(DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
@@ -239,8 +275,9 @@ sealed partial class PanelView
         Select(0);
         Resize();
         Paint();
+        bool migrated=false;
         try {
-            if(!Testing && File.Exists(path) && JsonSerializer.Deserialize<Prefs>(File.ReadAllText(path)) is {} p) {
+            if(!Testing && ReadSettings(path,legacyPath,out migrated) is {} p) {
                 address.Text=p.Peer??""; remote.SelectedIndex=Math.Clamp(p.Remote,0,2);
                 home.SelectedIndex=Math.Clamp(p.Home,0,2); theme.SelectedIndex=Math.Clamp(p.Theme,0,2);
                 delay.Value=Math.Clamp(p.Delay,50,1500);
@@ -257,8 +294,13 @@ sealed partial class PanelView
                     outputs=p.Outputs;
                     MatchDisplays();
                 }
+                if(migrated)status.Text="Imported your 2.x settings. Check your displays before enabling screen edges.";
             }
-        } catch {status.Text="Couldn’t load your settings.";}
+        } catch {
+            protectSettings=!migrated;
+            status.Text=migrated ? "Couldn’t import 2.x settings. You can retry in Settings."
+                : "Couldn’t read your settings. Saving is paused to protect the original file.";
+        }
         Rename();
         foreach(var name in names)name.RegisterPropertyChangedCallback(TextBox.TextProperty,(_,_)=>{Rename(); Save();});
         confirm.Toggled+=(_,_)=>Save();
@@ -283,12 +325,15 @@ sealed partial class PanelView
     void Save() {
         if(loading)return;
         Root.RequestedTheme=(ElementTheme)theme.SelectedIndex;
-        if(Testing)return;
+        if(Testing || protectSettings)return;
+        var temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
+            File.WriteAllText(temp,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
                 edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn)));
+            File.Move(temp,path,true);
         } catch {status.Text="Couldn’t save your layout.";}
+        finally {try {File.Delete(temp);} catch(IOException) {} catch(UnauthorizedAccessException) {}}
     }
     public void Stop() { detector?.Stop(); detector=null; }
     void Update() {
