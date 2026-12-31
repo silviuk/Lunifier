@@ -534,15 +534,9 @@ struct DeskView: View {
                 }
                 guard pane == item, list.selectedRow == index, view.bounds.width >= 530,
                       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(3) }
-                // The content view cache can omit vibrancy layers. Prefer a capture of this window alone.
+                // Capture only our own view. A screen recording prompt would block unattended tests.
                 let file = output.appendingPathComponent("\(item)-\(width).png")
-                let capture = Process()
-                capture.executableURL = URL(fileURLWithPath:"/usr/sbin/screencapture")
-                capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), file.path]
-                if (try? capture.run()) != nil {
-                    capture.waitUntilExit()
-                    if capture.terminationStatus == 0 && NSImage(contentsOf:file) != nil { continue }
-                }
+                FileHandle.standardError.write(Data("Checking \(expected.rawValue) \(file.lastPathComponent)\n".utf8))
                 view.effectiveAppearance.performAsCurrentDrawingAppearance {
                     view.cacheDisplay(in: view.bounds, to: bitmap)
                 }

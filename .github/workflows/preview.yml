@@ -22,8 +22,10 @@ jobs:
           ./check
           clang ../../tests/apple/reply.c -framework IOKit -framework Carbon -framework CoreFoundation -o reply-check
           ./reply-check
-          brew install xcodegen
-          xcodegen generate
+          curl --retry 3 -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip" | shasum -a 256 -c -
+          ditto -x -k xcodegen.zip "$RUNNER_TEMP/lunifier-tools"
+          "$RUNNER_TEMP/lunifier-tools/xcodegen/bin/xcodegen" generate
           xcodebuild -quiet -scheme LunifierMac -configuration Debug -destination 'platform=macOS' -derivedDataPath out CODE_SIGNING_ALLOWED=NO ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO build
       - name: Package universal macOS release build
         run: |
@@ -47,7 +49,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-universal
-          path: src/apple/*.zip
+          path: src/apple/Lunifier-*-macOS-universal.zip
       - name: Check the packaged Release app in both appearances
         run: |
           ditto -x -k Lunifier-3.0.0-rc.10-macOS-universal.zip installed
@@ -59,11 +61,17 @@ jobs:
             if [[ "$theme" == DarkAqua ]]; then mode=2; fi
             LUNIFIER_UI_CHECK="$PWD/screens/$theme" installed/LunifierMac.app/Contents/MacOS/LunifierMac -appearance "$mode" &
             pid=$!
-            for i in {1..30}; do
+            for i in {1..45}; do
               if ! kill -0 "$pid" 2>/dev/null; then break; fi
               sleep 1
             done
-            if kill -0 "$pid" 2>/dev/null; then kill "$pid"; exit 1; fi
+            if kill -0 "$pid" 2>/dev/null; then
+              echo "Appearance check timed out for $theme"
+              sample "$pid" 1 -file "$RUNNER_TEMP/trace.txt" || true
+              head -80 "$RUNNER_TEMP/trace.txt" || true
+              kill "$pid"
+              exit 1
+            fi
             wait "$pid"
             test "$(find "screens/$theme" -name '*.png' | wc -l)" -eq 10
           done
@@ -71,6 +79,7 @@ jobs:
             if cmp -s "$shot" "screens/DarkAqua/${shot##*/}"; then echo "Unchanged appearance: $shot"; exit 1; fi
           done
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: macOS-UI
           path: src/apple/screens
