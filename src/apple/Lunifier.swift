@@ -407,24 +407,42 @@ struct DeskView: View {
               let view = window.contentView else { exit(2) }
         let output = URL(fileURLWithPath: folder, isDirectory: true)
         let expected: NSAppearance.Name = output.lastPathComponent == "DarkAqua" ? .darkAqua : .aqua
+        func sidebar(in parent: NSView) -> NSTableView? {
+            if let table = parent as? NSTableView, table.numberOfRows == Pane.visible.count,
+               !table.isHiddenOrHasHiddenAncestor, !table.visibleRect.isEmpty { return table }
+            for child in parent.subviews {
+                if let table = sidebar(in: child) { return table }
+            }
+            return nil
+        }
         for width in [880, 600] {
             window.setContentSize(NSSize(width: CGFloat(width), height: 660))
-            for item in Pane.visible {
-                selection = item
+            for (index,item) in Pane.visible.enumerated() {
+                guard let list = sidebar(in: view) else { print("Missing visible sidebar"); exit(7) }
+                list.selectRowIndexes(IndexSet(integer:index), byExtendingSelection:false)
                 try? await Task.sleep(for: .milliseconds(500))
                 view.layoutSubtreeIfNeeded()
                 guard view.effectiveAppearance.bestMatch(from:[.aqua,.darkAqua]) == expected else {
                     print("Unexpected appearance", view.effectiveAppearance.name)
                     exit(6)
                 }
-                guard pane == item, view.bounds.width >= 530,
+                guard pane == item, list.selectedRow == index, view.bounds.width >= 530,
                       let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(3) }
+                // The content view cache can omit vibrancy layers. Prefer a capture of this window alone.
+                let file = output.appendingPathComponent("\(item)-\(width).png")
+                let capture = Process()
+                capture.executableURL = URL(fileURLWithPath:"/usr/sbin/screencapture")
+                capture.arguments = ["-x", "-o", "-l", String(window.windowNumber), file.path]
+                if (try? capture.run()) != nil {
+                    capture.waitUntilExit()
+                    if capture.terminationStatus == 0 && NSImage(contentsOf:file) != nil { continue }
+                }
                 view.effectiveAppearance.performAsCurrentDrawingAppearance {
                     view.cacheDisplay(in: view.bounds, to: bitmap)
                 }
                 guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(4) }
                 do {
-                    try png.write(to: output.appendingPathComponent("\(item)-\(width).png"))
+                    try png.write(to: file)
                 } catch { exit(5) }
             }
         }
