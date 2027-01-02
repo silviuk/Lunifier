@@ -1,10 +1,18 @@
-"""Opt-in local Easy-Switch notifications. Never divert or remap a button."""
+"""Opt-in local Easy-Switch notifications. Only the opt-in physical thumb button uses temporary diversion."""
 import os
 import select
 import threading
 import time
 
 from .providers import matches_receiver
+
+
+def next_channel(choice, home):
+    cycles = ((), (1, 2), (1, 3), (2, 3), (1, 2, 3))
+    if type(choice) is int and 0 < choice < len(cycles) and home in cycles[choice]:
+        cycle = cycles[choice]
+        return cycle[(cycle.index(home)+1) % len(cycle)]
+    return 0
 
 
 def host_event(packet, host, keys, mask):
@@ -25,6 +33,7 @@ class Endpoint:
         self.source = d.path, d.device_index
         self.host = self.keys = self.mask = 0
         self.owned = set()
+        self.down = False
         self.fd = os.open(d.path, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
         try:
             if not matches_receiver(self.fd, d):
@@ -38,13 +47,18 @@ class Endpoint:
         if not packet:
             raise OSError("Disconnected")
         if len(packet) == 20 and packet[1] == self.source[1]:
-            target = host_event(packet, self.host, self.keys, self.mask)
+            target = host_event(packet, self.host, self.keys, self.mask) if self.listener.follow else None
+            if (self.listener.thumb and self.mask & 8 and packet[0] == 17 and packet[2] == self.keys and packet[3] == 0):
+                down = any(packet[i:i+2] == b"\x00\xd0" for i in range(4, 12, 2))
+                if self.down and not down:
+                    target = -1  # Include the mouse in the switch.
+                self.down = down
             if target and not self.listener.stop.is_set():
                 self.listener.callback(self.listener, self.source, target, time.monotonic())
         return packet
 
     def request(self, feature, fn, a=0, b=0, flags=0):
-        return bytes((17, self.source[1], feature, fn*16+11, a, b, 0, 0, 0, flags)) + bytes(10)
+        return bytes((17, self.source[1], feature, fn*16+11, a, b, flags if b == 208 else 0, 0, 0, 0 if b == 208 else flags)) + bytes(10)
 
     def ask(self, *args):
         if self.listener.stop.is_set():
@@ -84,10 +98,19 @@ class Endpoint:
                     return
                 if key[4] == 0 and 209 <= key[5] <= 211 and key[12] & 4:
                     mask |= 1 << (key[5]-209)
-                if mask == 7:
-                    break
+                if key[4:6] == bytes((0, 208)) and key[8] & 0xa0 == 0x20:
+                    mask |= 8
             self.keys, self.mask = keys, mask
             self.owned.clear()
+            self.down = False
+        if self.mask & 8 and self.listener.thumb:
+            state = self.ask(keys, 2, 0, 208)
+            if state and state[4:6] == bytes((0, 208)) and not state[6] & 0x55 and not state[7] and state[8] in (0, 208) and not state[9]:
+                self.down = False
+                self.owned.add(208)
+                self.ask(keys, 3, 0, 208, 3)
+        if not self.listener.follow:
+            return
         for control in range(209, 212):
             if self.mask & (1 << (control-209)):
                 state = self.ask(keys, 2, 0, control)
@@ -107,9 +130,10 @@ class Endpoint:
 
 
 class Listener(threading.Thread):
-    def __init__(self, backend, callback, previous=None):
+    def __init__(self, backend, callback, previous=None, follow=True, thumb=0):
         super().__init__(daemon=True)
         self.backend, self.callback, self.previous = backend, callback, previous
+        self.follow, self.thumb = follow, thumb
         self.stop = threading.Event()
 
     def run(self):

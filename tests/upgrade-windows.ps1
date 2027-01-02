@@ -30,7 +30,9 @@ Install-Previous '3.0.0-rc.8' $dest '5f6c0143738e7e57e50a3c27c49af3322a632843972
 if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC8 baseline missing' }
 Install-Previous '3.0.0-rc.9' $dest '1f33003d46497b7dd7a7b95cf9f209054a3b314cbdb4b613294de748896a3731'
 if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.9*') { throw 'RC9 baseline missing' }
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.10.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+Install-Previous '3.0.0-rc.10' $dest '6048da985a2deb0ccb297a3eaf70db055028cc70763a0ba649ab2c145b869527'
+if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.10*') { throw 'RC10 baseline missing' }
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.11.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path "$dest\Lunifier.pri")) { throw 'Side by side installation failed' }
 $login = Get-ItemProperty $run
 if ($login.Lunifier3Preview -or !(Test-Path $shortcut) -or $login.Lunifier3 -ne "`"$dest\Lunifier.exe`"") { throw 'Login migration failed' }
@@ -60,10 +62,10 @@ function Invoke-InstalledDesk {
 $existing = Invoke-InstalledDesk
 if ($existing.Theme -ne 1 -or $existing.Home -ne 0) { throw 'Existing settings lost' }
 # A second setup must leave 2.x and its login shortcut untouched.
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.10.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.11.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or !(Test-Path $shortcut) -or
     (Get-ItemProperty $run).Lunifier3 -ne $login.Lunifier3 -or
-    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.10*') { throw 'Reinstallation failed' }
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.11*') { throw 'Reinstallation failed' }
 Move-Item -LiteralPath $settings -Destination "$settings.before"
 $first = Invoke-InstalledDesk
 if ($first.Home -ne 1 -or $first.Theme -ne 2 -or $first.Provider -ne 7 -or $first.Remote -ne 2 -or
@@ -94,8 +96,10 @@ Install-Previous '3.0.0-rc.8' $dest '5f6c0143738e7e57e50a3c27c49af3322a632843972
 if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.8*') { throw 'RC8 baseline missing' }
 Install-Previous '3.0.0-rc.9' $dest '1f33003d46497b7dd7a7b95cf9f209054a3b314cbdb4b613294de748896a3731'
 if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.9*') { throw 'RC9 baseline missing' }
-$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.10.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
+Install-Previous '3.0.0-rc.10' $dest '6048da985a2deb0ccb297a3eaf70db055028cc70763a0ba649ab2c145b869527'
+if ((Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.10*') { throw 'RC10 baseline missing' }
+$p = Start-Process dist/Lunifier-Setup-3.0.0-rc.11.exe -WindowStyle Hidden -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER' -Wait -PassThru
 if ($p.ExitCode -or (Get-FileHash $settings).Hash -ne $hash -or
     (Get-ItemProperty $run).Lunifier3 -notlike "*$dest\Lunifier.exe*" -or
-    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.10*') { throw 'RC7 upgrade failed' }
+    (Get-Item "$dest\Lunifier.dll").VersionInfo.ProductVersion -notlike '3.0.0-rc.11*') { throw 'RC7 upgrade failed' }
 Write-Host '2.x coexistence, login, independent uninstall, profile migration and RC7 upgrade passed'

@@ -192,6 +192,7 @@ def test_opt_in_and_release():
     from lunifier.easy_switch import Endpoint, host_event
     endpoint = Endpoint.__new__(Endpoint)
     endpoint.host = endpoint.keys = endpoint.mask = 0
+    endpoint.listener = Mock(thumb=0, follow=True)
     endpoint.owned, endpoint.source, endpoint.fd = set(), (b"/dev/hidraw1", 1), 93
     def reply(feature, fn, a=0, b=0, flags=0):
         packet = bytearray(endpoint.request(feature, fn, a, b, flags))
@@ -232,3 +233,53 @@ def test_drag_and_modifiers():
         if modifier:
             assert not allows_input(modifier, 0)
             assert not allows_input(modifier, valid | 5)
+
+
+def test_thumb_cycles():
+    from lunifier.easy_switch import next_channel
+    assert [[next_channel(choice, home) for home in (1, 2, 3)] for choice in range(5)] == [
+        [0, 0, 0], [2, 1, 0], [3, 0, 1], [0, 3, 2], [2, 3, 1]]
+    for invalid in (-1, 5, None, True, '1'):
+        assert not next_channel(invalid, 1)
+
+
+@pytest.mark.parametrize("enabled,flags,expected", [(True,0,1),(True,17,1),(False,0,0)])
+def test_thumb_release_and_restore(enabled, flags, expected):
+    from lunifier.easy_switch import Endpoint
+    listener = Mock(thumb=2 if enabled else 0, follow=False)
+    listener.stop.is_set.return_value = False
+    dev = ready_device("M720", b"/dev/hidraw7", 3)
+    with patch("os.open", return_value=99), patch("lunifier.easy_switch.matches_receiver",return_value=True):
+        endpoint = Endpoint(dev, listener)
+    changes = []
+    def reply(feature, fn, a=0, b=0, bits=0):
+        packet = bytearray(endpoint.request(feature, fn, a, b, bits))
+        if not feature:
+            packet[4] = 9 if a == 24 else 11
+        elif not fn:
+            packet[4] = 1
+        elif fn == 1:
+            packet[5], packet[8] = 208, 0x71
+        elif fn == 2:
+            packet[6], packet[8] = flags, 208
+        else:
+            changes.append(packet)
+        return packet
+    endpoint.ask = reply
+    endpoint.subscribe()
+    press = bytes([17,3,11,0,0,208])+bytes(14)
+    up = bytes([17,3,11,0])+bytes(16)
+    with patch("os.read", side_effect=[up, press, press, up, up, bytes([17,3,9,0,0,2])+bytes(14)]):
+        for i in range(6):
+            endpoint.read()
+    assert listener.callback.call_count == expected
+    if expected:
+        assert listener.callback.call_args.args[:3] == (listener,(dev.path,3),-1)
+    with patch("os.close"), patch("os.write") as write:
+        endpoint.close()
+        if enabled and not flags:
+            assert changes == [bytes([17,3,11,59,0,208,3])+bytes(13)]
+            write.assert_called_once_with(99,bytes([17,3,11,59,0,208,2])+bytes(13))
+        else:
+            assert not changes
+            write.assert_not_called()

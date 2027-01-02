@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC10" };
+        window = new Window { Title = "Lunifier 3.0 RC11" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         void SetMinimum(double dpiScale) {
@@ -73,6 +73,8 @@ sealed partial class PanelView
     readonly Slider delay = new() { Header="Edge delay (ms)", Minimum=50, Maximum=1500, StepFrequency=25,Value=350 };
     readonly TextBlock armHint=Label("");
     readonly ComboBox modifier=Choice("Hold at the edge",["No key required","Ctrl","Shift","Alt","Windows"]);
+    readonly ComboBox thumb=Choice("Thumb button",["Off","1 ↔ 2","1 ↔ 3","2 ↔ 3","1 → 2 → 3 → 1"]);
+    readonly TextBlock thumbHint=Label("");
     readonly ToggleSwitch follow=new(){Header="Follow Easy-Switch"};
     readonly ToggleSwitch enabled = new() { Header="Switch at the screen edge" };
     readonly ToggleSwitch repeat = new() { Header="Rearm after the pointer returns" };
@@ -133,6 +135,10 @@ sealed partial class PanelView
         try { await background; throw new Exception("Switch did not preempt refresh"); }
         catch(OperationCanceledException) { }
         if(!desk.AllSent || !written.SequenceEqual(new byte[]{1,2}))throw new Exception("Newly awake keyboard missed");
+        int[][] cycles=[[0,0,0],[2,1,0],[3,0,1],[0,3,2],[2,3,1]];
+        for(int choice=0;choice<cycles.Length;choice++)
+            for(int here=1;here<=3;here++)
+                if(HidppEngine.NextChannel(choice,here)!=cycles[choice][here-1])throw new Exception("Thumb button cycle");
         var keyReport=new byte[20];keyReport[0]=17;keyReport[2]=9;keyReport[5]=2;
         if(HidppEngine.HostEvent(keyReport,9,10,7)!=3)throw new Exception("Announcement");
         keyReport[2]=10;keyReport[3]=32;keyReport[5]=210;keyReport[6]=1;
@@ -144,6 +150,9 @@ sealed partial class PanelView
             Verify=(d,ch,token)=>{written.Add(d.DeviceIndex);return Task.FromResult("Sent");},
             Probe=(d,known)=>Task.FromResult(known.Contains(2)?Array.Empty<LogitechDevice>():new[]{keyboard})
         },null);
+        await relay.Send(HidppEngine.NextChannel(1,1));
+        if(!written.Order().SequenceEqual(new byte[]{1,2}))throw new Exception("Thumb switch missed a device");
+        written.Clear();
         await relay.Follow(2,"test",2);
         if(!written.SequenceEqual(new byte[]{1}))throw new Exception("Re-sent to source");
         available=false;
@@ -340,7 +349,7 @@ sealed partial class PanelView
         return new Prefs(Math.Clamp(cfg.MyChannel,1,3)-1,appearance,cfg.HoldDelayMs,new(),mode,
             ValidPeer(peerAddress)?peerAddress:"",Math.Clamp(cfg.TargetChannel,1,3)-1,cfg);
     }
-    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false,Dictionary<string,MonitorEdgeConfig>? Unmatched=null,int Modifier=0,bool Follow=false);
+    record Prefs(int Home,int Theme,int Delay,Dictionary<string,int> Edges,int Provider,string Peer="",int Remote=1,AppConfig? Layout=null,bool Resume=false,bool Repeat=true,bool Confirm=true,bool Shortcuts=false,string[]? Names=null,Dictionary<string,MonitorEdgeConfig>? Outputs=null,bool Listen=false,Dictionary<string,MonitorEdgeConfig>? Unmatched=null,int Modifier=0,bool Follow=false,int Thumb=0);
 
     static readonly DataTemplate choiceText=(DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>""");
@@ -422,6 +431,8 @@ sealed partial class PanelView
         body.Children.Add(theme);
         body.Children.Add(confirm);
         body.Children.Add(hotkeys);
+        body.Children.Add(thumb);
+        body.Children.Add(thumbHint);
         Diagnostics();
         body=shortcutsPanel;
         Select(0);
@@ -435,6 +446,7 @@ sealed partial class PanelView
                 delay.Value=Math.Clamp(p.Delay,50,1500);
                 provider.SelectedIndex=SavedProvider(p.Provider);
                 modifier.SelectedIndex=Math.Clamp(p.Modifier,0,4);
+                thumb.SelectedIndex=p.Thumb is >=1 and <=4 && p.Provider==ProviderId(provider.SelectedIndex)?p.Thumb:0;
                 follow.IsOn=p.Follow && p.Provider==ProviderId(provider.SelectedIndex);
                 foreach(var (e,c) in edges)c.SelectedIndex=Math.Clamp(p.Edges?.GetValueOrDefault(e)??0,0,3);
                 if(p.Layout!=null)Restore(p.Layout,false);
@@ -462,6 +474,7 @@ sealed partial class PanelView
         confirm.Toggled+=(_,_)=>Save();
         foreach(var c in edges.Values.Append(home).Append(provider)) c.SelectionChanged+=(_,_)=>Update();
         modifier.SelectionChanged+=(_,_)=>Update();
+        thumb.SelectionChanged+=(_,_)=>Update();
         follow.Toggled+=(_,_)=>Update();
         theme.SelectionChanged+=(_,_)=>Save();
         delay.ValueChanged+=(_,_)=>Update();
@@ -488,7 +501,7 @@ sealed partial class PanelView
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(temp,JsonSerializer.Serialize(new Prefs(home.SelectedIndex,theme.SelectedIndex,(int)delay.Value,
-                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn,unmatched,modifier.SelectedIndex,follow.IsOn)));
+                edges.ToDictionary(k=>k.Key,v=>v.Value.SelectedIndex),ProviderId(provider.SelectedIndex),address.Text,remote.SelectedIndex,Snapshot(),resume.IsOn,repeat.IsOn,confirm.IsOn,hotkeys.IsOn,names.Select(n=>n.Text).ToArray(),RememberDisplays(),listen.IsOn,unmatched,modifier.SelectedIndex,follow.IsOn,thumb.SelectedIndex)));
             File.Move(temp,path,true);
         } catch {status.Text="Couldn’t save your layout.";}
         finally {try {File.Delete(temp);} catch(IOException) {} catch(UnauthorizedAccessException) {}}

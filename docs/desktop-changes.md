@@ -1,5 +1,13 @@
 # Desktop changes
 
+## Thumb button in RC11
+
+Choose **Settings → Thumb button** to switch your mouse and keyboard together. Choose the same pair on each computer, or **1 → 2 → 3 → 1** for three computers. Set **This computer** to the channel you use here. Lunifier leaves the button alone if this computer is outside the cycle. Choose **Off** to stop listening.
+
+Click and release the gesture button under your thumb. On the M720, it’s in the thumb rest. The numbered Easy-Switch button still works as usual. The gesture button works independently of edge switching and Follow Easy-Switch. It requests a local switch immediately, without a confirmation dialog or clipboard transfer.
+
+Use matching channel numbers on the mouse and keyboard. Choose Automatic to include both receiver and Bluetooth devices. On Linux use a built-in connection. On macOS choose all slots when using a receiver. If another utility already handles the gesture, it may also run its action. Lunifier listens for the physical gesture control and requests temporary reporting only when necessary. It leaves existing assignments in place.
+
 ## What changed in RC10
 
 Press **2** on a supported keyboard and your mouse can follow it to computer 2. Use matching channels on both devices, set **This computer** and turn on **Follow Easy-Switch** under Devices on each computer. It starts off. Use Automatic to include both paired and receiver devices. On Linux, select a built-in connection instead of Solaar. On Mac, use all receiver slots.

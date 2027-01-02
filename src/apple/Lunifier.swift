@@ -60,6 +60,10 @@ private final class ScanReport {
     @Published var slot=UserDefaults.standard.integer(forKey:"slot") {
         didSet { UserDefaults.standard.set(slot,forKey:"slot"); devices=[]; status="Check your devices."; updateWatch() }
     }
+    @Published var thumb = UserDefaults.standard.integer(forKey:"thumbCycle") {
+        didSet { UserDefaults.standard.set(thumb,forKey:"thumbCycle"); updateWatch() }
+    }
+    func homeChanged() { updateWatch() }
     @Published var follow = UserDefaults.standard.bool(forKey:"follow") {
         didSet { UserDefaults.standard.set(follow,forKey:"follow"); updateWatch() }
     }
@@ -71,18 +75,24 @@ private final class ScanReport {
     private var quietUntil:TimeInterval = 0
     private func updateWatch() {
         watchID = lunifier_reset_watch()
-        guard launched, follow, !watchBlocked, !sleeping, (0...4).contains(family), family>=3 || slot==0 else { return }
+        let destination=Desk.nextChannel(thumb,home:UserDefaults.standard.integer(forKey:"home"))
+        let options:Int32=(follow ? 1 : 0) | (destination>0 ? 2 : 0)
+        guard launched, options != 0, !watchBlocked, !sleeping, (0...4).contains(family), family>=3 || slot==0 else { return }
         Self.current = self
         let filter=Int32(family), generation=watchID
         watcher.async {
-            lunifier_watch(generation,filter) { token, origin, source, target in
+            lunifier_watch(generation,filter,options) { token, origin, source, target in
                 let received=ProcessInfo.processInfo.systemUptime
                 DispatchQueue.main.async {
                     guard let model=Switcher.current, token==model.watchID, !model.busy,
                           !model.monitor.paused, received>=model.quietUntil,
                           ProcessInfo.processInfo.systemUptime-received<0.75,
                           Int(target) != UserDefaults.standard.integer(forKey:"home") else { return }
-                    model.receiver(Int(target),origin:origin,source:source)
+                    if target == -1 {
+                        let home = UserDefaults.standard.integer(forKey:"home")
+                        let next = Desk.nextChannel(model.thumb,home:home)
+                        if next != 0 { model.receiver(next,thumbPress:true) }
+                    } else { model.receiver(Int(target),origin:origin,source:source) }
                 }
             }
         }
@@ -190,7 +200,7 @@ private final class ScanReport {
         if !keepResult && status != message { status = message }
     }
     @Published var busy = false
-    func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5, origin:UInt64=0, source:Int32=0) {
+    func receiver(_ channel: Int, edge:String = "manual", ratio:Double = 0.5, origin:UInt64=0, source:Int32=0, thumbPress:Bool=false) {
         guard !busy, (0...3).contains(channel), (0...4).contains(family), (0...6).contains(slot) else { return }
         busy = true
         if channel != 0 { quietUntil=ProcessInfo.processInfo.systemUptime+1.2 }
@@ -206,7 +216,7 @@ private final class ScanReport {
             let missing = origin == 0 && channel > 0 && devices.contains { prior in
                 !rows.contains { $0.detail == prior.detail && $0.slot == prior.slot && $0.name == prior.name }
             }
-            if origin == 0 && channel > 0 && count > 0 && !missing && sync.generation == session {
+            if !thumbPress && origin == 0 && channel > 0 && count > 0 && !missing && sync.generation == session {
                 sync.switched(channel, edge:edge, ratio:ratio, sharing:share)
             }
             devices = rows
@@ -468,6 +478,19 @@ struct DeskView: View {
             Text("Closing the window keeps Lunifier in the menu bar. Choose Quit Lunifier to stop it.")
                 .foregroundStyle(.secondary)
         }
+        Section("Mouse") {
+            Picker("Thumb button",selection:$control.thumb) {
+                Text("Off").tag(0)
+                Text("1 ↔ 2").tag(1)
+                Text("1 ↔ 3").tag(2)
+                Text("2 ↔ 3").tag(3)
+                Text("1 → 2 → 3 → 1").tag(4)
+            }.disabled(control.busy || (control.family<3 && control.slot != 0))
+            Text(control.family<3 && control.slot != 0 ? "Choose all verified slots to switch together." :
+                control.thumb != 0 && Desk.nextChannel(control.thumb,home:home)==0 ? "Include this Mac’s channel in the cycle." :
+                "Click the gesture button to switch your mouse and keyboard together. Choose the same cycle on each computer. Other mouse software may still run its gesture.")
+                .font(.callout).foregroundStyle(.secondary)
+        }
         Section("General") {
             Toggle("Confirm manual switches", isOn: $confirmManual)
             Toggle("Global shortcuts (⌃⌥1, 2, 3)", isOn: Binding(get: { control.globalKeys }, set: configureKeys))
@@ -486,7 +509,7 @@ struct DeskView: View {
                let mark = NSImage(contentsOf:url) {
                 Image(nsImage:mark).resizable().frame(width:64,height:64).accessibilityHidden(true)
             }
-            Text("Lunifier 3.0 RC10").font(.headline)
+            Text("Lunifier 3.0 RC11").font(.headline)
             Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
             Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
         }.frame(maxWidth:.infinity).padding(.vertical,10)
@@ -628,7 +651,7 @@ struct DeskView: View {
             Button("Switch to "+title(pending)) { confirm() }
             Button("Cancel", role: .cancel) {}
         } message: { Text(control.destination()) }
-        .onChange(of:home) { _,_ in control.sync.stop() }
+        .onChange(of:home) { _,_ in control.sync.stop(); control.homeChanged() }
         .onAppear { if keysEnabled && !control.monitor.shortcuts { configureKeys(true) } }
         .onChange(of: asking) { _, visible in
             if !visible && !control.busy { control.monitor.paused = false }

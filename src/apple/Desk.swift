@@ -2,6 +2,11 @@ import Foundation
 import CoreGraphics
 
 enum Desk {
+    static func nextChannel(_ choice:Int, home:Int) -> Int {
+        let cycles = [[],[1,2],[1,3],[2,3],[1,2,3]]
+        guard cycles.indices.contains(choice), let index=cycles[choice].firstIndex(of:home) else { return 0 }
+        return cycles[choice][(index+1)%cycles[choice].count]
+    }
     static func allowed(_ channel:Int, home:Int) -> Bool {
         (1...3).contains(channel) && channel != home
     }

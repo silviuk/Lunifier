@@ -7,7 +7,19 @@ static int simulate(IOHIDDeviceRef device,int channel,int slot,bool direct,uint8
     tried |= 1<<index;
     return index==1 ? 0 : 1;
 }
+static int clicks;
+static void click(int32_t generation,uint64_t id,int32_t slot,int32_t target) {
+    assert(slot==3 && id==55 && target==-1);
+    clicks++;
+}
 int main(void) {
+    KeyPort mouse={.id=55,.generation=lunifier_reset_watch(),.options=2,.press=click};
+    mouse.routes[2]=(Route){.keys=11,.mask=8};
+    uint8_t held[20]={17,3,11,0,0,208}, up[20]={17,3,11,0};
+    for(int i=0;i<2;i++) keyReport(&mouse,0,NULL,kIOHIDReportTypeInput,17,held,20);
+    assert(!clicks);
+    for(int i=0;i<2;i++) keyReport(&mouse,0,NULL,kIOHIDReportTypeInput,17,up,20);
+    assert(clicks==1);
     Route route={.host=9,.keys=10,.mask=7};
     uint8_t press[20]={17,1,10,32,0,211,1};
     assert(hostEvent(&route,press)==3);

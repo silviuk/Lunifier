@@ -1,11 +1,11 @@
-"""Lunifier 3.0 RC10. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC11. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
 from pathlib import Path
 import threading
 import time
-from .easy_switch import Listener
+from .easy_switch import Listener, next_channel
 import tempfile
 import gi
 gi.require_version("Gtk", "4.0")
@@ -83,7 +83,7 @@ class Page(Gtk.ScrolledWindow):
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC10", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC11", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None
@@ -275,6 +275,11 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.copy.connect("notify::active", self.set_sharing)
         appearance = Adw.PreferencesGroup(title="Appearance")
         page = tab("settings", "Settings", "preferences-system-symbolic")
+        mouse = Adw.PreferencesGroup(title="Mouse")
+        page.add(mouse)
+        self.thumb = combo(mouse, "Thumb button", ["Off", "1 ↔ 2", "1 ↔ 3", "2 ↔ 3", "1 → 2 → 3 → 1"])
+        self.thumb.set_use_subtitle(True)
+        self.thumb_group = mouse
         page.add(appearance)
         self.theme = combo(appearance, "Theme", ["System", "Light", "Dark"])
         self.keys = Adw.SwitchRow(title="Global shortcuts")
@@ -296,7 +301,7 @@ class Desk(Adw.ApplicationWindow, Advanced):
         self.diagnostics(page, tab("diagnostics", "Diagnostics", "view-list-symbolic"), combo, cfg)
         self.stack.connect("notify::visible-child-name", self.sync_sidebar)
         self.sync_sidebar()
-        self.settings = [self.modifier, self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
+        self.settings = [self.thumb, self.modifier, self.remote, self.provider, self.home, *self.edges, self.theme, self.level]
         self.rename()
         for entry in self.names:
             entry.connect("changed", self.rename)
@@ -604,19 +609,29 @@ class Desk(Adw.ApplicationWindow, Advanced):
         backend = self.backend()
         available = type(backend) is Logitech
         self.follow.set_sensitive(available and not self.busy)
-        wanted = (available and self.follow.get_active() and not self.closed and not self.blocked
+        follow = self.follow.get_active()
+        thumb = next_channel(self.thumb.get_selected(), self.home.get_selected()+1)
+        self.thumb.set_sensitive(available and not self.busy)
+        self.thumb_group.set_description(
+            "Choose a built-in Logitech connection instead of Solaar." if not available else
+            "Include this computer’s channel in the cycle." if self.thumb.get_selected() and not thumb else
+            "Click the gesture button to switch your mouse and keyboard together. Choose the same cycle on each computer. Other mouse software may still run its gesture.")
+        wanted = (available and (follow or thumb) and not self.closed and not self.blocked
                   and not self.protect_settings and not self.get_application().get_application_id().endswith(".Test"))
         if self.listener:
-            if wanted and self.listener.backend is backend and self.listener.is_alive():
+            if (wanted and self.listener.backend is backend and self.listener.is_alive()
+                    and self.listener.follow == follow and self.listener.thumb == thumb):
                 return
             self.listener.stop.set()
             self.retiring, self.listener = self.listener, None
         if wanted:
-            self.listener = Listener(backend, lambda *args: GLib.idle_add(self.physical, *args), self.retiring)
+            self.listener = Listener(backend, lambda *args: GLib.idle_add(self.physical, *args), self.retiring, follow, thumb)
             self.listener.start()
 
     def physical(self, listener, source, target, received):
-        if (listener is self.listener and not self.busy and not self.closed and not self.prompt
+        if target == -1:
+            source, target = None, listener.thumb
+        if (listener is self.listener and target in (1, 2, 3) and not self.busy and not self.closed and not self.prompt
                 and target != self.home.get_selected()+1 and received >= self.quiet_until
                 and time.monotonic()-received < 0.75):
             self.quiet_until = received+1.2

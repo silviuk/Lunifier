@@ -96,3 +96,9 @@ precondition(guarded.sample(touch,at:.zero,now:2)==nil)
 _ = guarded.sample(nil,at:CGPoint(x:51,y:0),now:3)
 precondition(guarded.sample(touch,at:.zero,now:4)==nil)
 precondition(guarded.sample(touch,at:.zero,now:4.36)==2)
+
+for (choice,row) in [[0,0,0],[2,1,0],[3,0,1],[0,3,2],[2,3,1]].enumerated() {
+    for home in 1...3 { precondition(Desk.nextChannel(choice,home:home)==row[home-1]) }
+}
+precondition(Desk.nextChannel(-1,home:1)==0 && Desk.nextChannel(4,home:0)==0)
+print("Thumb cycles passed")

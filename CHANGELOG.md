@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0-rc.11] - Windows and Linux preview
+
+- Switch your mouse and keyboard together with the mouse’s gesture button. Choose a pair of channels or all three under Settings → Thumb button.
+- Thumb switching starts off and works offline, independently of screen edges and Follow Easy-Switch.
+
 ## [3.0.0-rc.10] - Windows and Linux preview
 
 - Let other devices follow a supported Logitech Easy-Switch key. Turn it on under Devices.

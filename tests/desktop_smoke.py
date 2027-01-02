@@ -53,6 +53,31 @@ def check_layout():
     w.set_default_size(940,760)
     settle()
 
+def check_thumb():
+    from unittest.mock import patch
+    from time import monotonic
+    assert w.thumb.get_selected()==0 and w.listener is None
+    backend=w.backend()
+    with patch.object(app, "get_application_id", return_value="io.github.silviuk.Lunifier.Virtual"), \
+         patch("lunifier.desk.Listener") as factory, patch.object(backend,"send",return_value="Sent") as send:
+        listener=factory.return_value
+        listener.backend,listener.thumb,listener.follow=backend,2,False
+        w.thumb.set_selected(3)  # 2 and 3 exclude this computer on channel 1.
+        assert w.listener is None
+        w.thumb.set_selected(1)
+        assert w.listener is listener and factory.call_args.args[-1]==2
+        w.physical(listener,(b"/dev/hidraw7",3),-1,monotonic())
+        settle()
+        send.assert_called_once_with(2,source=None)
+        w.thumb.set_selected(0)
+        listener.stop.set.assert_called_once()
+        assert w.listener is None
+        w.physical(listener,(b"/dev/hidraw7",3),-1,monotonic()+2)
+        assert send.call_count==1
+    w.quiet_until=0
+    w.keep_result=False
+
+check_thumb()
 if os.getenv("LUNIFIER_CAPTURE"):
     check_layout()
 w.pages["edges"].activate()
