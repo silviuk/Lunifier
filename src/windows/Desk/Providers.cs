@@ -107,21 +107,34 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
         bool Origin(LogitechDevice d) => source!=null && d.DeviceIndex==slot &&
             string.Equals(d.Path,source,StringComparison.OrdinalIgnoreCase);
         var devices=candidates.Where(d=>Accepts(d) && !Origin(d)).ToArray();
-        if (devices.Length == 0) return "No devices found. Check pairing or reconnect the receiver.";
         async Task<string> SendOne(LogitechDevice d) {
             token.ThrowIfCancellationRequested();
             return await scan.Verify(d,channel,token).ConfigureAwait(false);
         }
         var replies=await Dispatch(devices,SendOne).ConfigureAwait(false);
         if(channel.HasValue) {
-            var receivers=devices.Where(d=>d.IsReceiver).GroupBy(d=>d.Path,StringComparer.OrdinalIgnoreCase);
+            // The initiating keyboard can be the only known slot. Still check its receiver.
+            var receivers=candidates.Where(d=>Accepts(d) && d.IsReceiver).GroupBy(d=>d.Path,StringComparer.OrdinalIgnoreCase);
             var results=await Task.WhenAll(receivers.Select(async group=>{
-                var known=group.Select(d=>d.DeviceIndex).ToHashSet();
+                var indexes=Enumerable.Range(0,devices.Length)
+                    .Where(i=>string.Equals(devices[i].Path,group.Key,StringComparison.OrdinalIgnoreCase))
+                    .ToDictionary(i=>devices[i].DeviceIndex);
+                var known=indexes.Where(pair=>replies[pair.Value]!="No response").Select(pair=>pair.Key).ToHashSet();
                 if(string.Equals(group.Key,source,StringComparison.OrdinalIgnoreCase))known.Add(slot);
                 try {
                     var found=await scan.Probe(group.First(),known).ConfigureAwait(false);
-                    var sent=await Dispatch(found,SendOne).ConfigureAwait(false);
-                    return (found,sent);
+                    var extra=new List<LogitechDevice>();
+                    var sent=new List<string>();
+                    foreach(var d in found) {
+                        if(Origin(d) || !Accepts(d) || !string.Equals(d.Path,group.Key,StringComparison.OrdinalIgnoreCase))continue;
+                        if(indexes.TryGetValue(d.DeviceIndex,out var index)) {
+                            if(replies[index]=="No response")replies[index]=await SendOne(devices[index]).ConfigureAwait(false);
+                        } else {
+                            extra.Add(d);
+                            sent.Add(await SendOne(d).ConfigureAwait(false));
+                        }
+                    }
+                    return (extra.ToArray(),sent.ToArray());
                 } catch(Exception ex) when(ex is IOException or UnauthorizedAccessException) {
                     return (new[]{group.First()},new[]{"Could not check remaining slots"});
                 }
@@ -129,6 +142,7 @@ sealed class Logitech(DeviceScan scan, TransportType? filter,bool receivers=fals
             devices=[..devices,..results.SelectMany(pair=>pair.Item1)];
             replies=[..replies,..results.SelectMany(pair=>pair.Item2)];
         }
+        if(devices.Length==0)return "No other matching devices found. Wake them and check the connection filter.";
         var missing=scan.Missing(devices,replies).Where(d=>!Origin(d)).ToArray();
         if(channel.HasValue && missing.Length>0) {
             devices=[..devices,..missing];

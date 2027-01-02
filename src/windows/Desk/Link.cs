@@ -129,6 +129,7 @@ sealed partial class PanelView {
     public void Show() => desktop?.Show();
     public void Close() {
         closed=true;
+        systemColors.ColorValuesChanged-=SystemColorsChanged;
         keyCancel?.Cancel();
         try {keyWorker.Wait(450);} catch(AggregateException) {}
         refreshTimer.Stop();

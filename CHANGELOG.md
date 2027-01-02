@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.0.0-rc.12] - Windows and Linux preview
+
+- On Windows, distinguish same-model Bluetooth devices and recheck receiver slots when a keyboard wakes up late.
+- Keep listening for channel announcements if a device doesn’t provide a button list. Show Easy-Switch activity in Diagnostics.
+- Use the Windows accent for edge previews and themed shades for the interface.
+- Linux packages carry the matching preview version.
+
 ## [3.0.0-rc.11] - Windows and Linux preview
 
 - Switch your mouse and keyboard together with the mouse’s gesture button. Choose a pair of channels or all three under Settings → Thumb button.

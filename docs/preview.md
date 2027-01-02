@@ -1,4 +1,4 @@
-# Lunifier 3.0 RC11 for Windows and Linux
+# Lunifier 3.0 RC12 for Windows and Linux
 
 Move the pointer to a screen edge and Lunifier asks your mouse and keyboard to change Easy-Switch channels. Each computer works independently. There’s no login, server, shared network or extra switch box. You need a compatible device that supports changing channels from software.
 
@@ -8,9 +8,9 @@ To switch both devices with a supported mouse, choose **Settings → Thumb butto
 
 To switch your mouse with your keyboard, turn on **Follow Easy-Switch** under Devices. This needs a keyboard that reports channel changes. Edges ignore drags automatically. For extra protection, choose a key under **Hold at the edge**. On GNOME Wayland, update the extension to version 17 before turning edges on.
 
-RC11 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
+RC12 looks for devices while you hold the pointer at an edge. Your delay still controls when Lunifier sends the switch command. Devices on separate connections can switch together. Devices on the same receiver switch in sequence.
 
-[Read what changed in RC11](desktop-changes.md), including how to recover a layout imported while your laptop was undocked.
+[Read what changed in RC12](desktop-changes.md), including how to recover a layout imported while your laptop was undocked.
 
 ## Set up two computers
 
@@ -31,10 +31,10 @@ Close any running copy before starting. On Windows, keep the suggested **Lunifie
 
 On your first launch of 3.x, Lunifier reads your 2.x settings and leaves the original file alone. It brings over your channels, display layout, edge timing, connection preferences, computer name and compatible startup and appearance settings. Check the layout before turning on screen edges. Bluetooth sync and clipboard sharing stay off until you enable them.
 
-If you’ve already tried 3.x, RC11 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
+If you’ve already tried 3.x, RC12 keeps that profile. To bring over the old layout and timing manually, use **Settings → Import 2.x layout and timing**. If the 3.x file is unreadable, Lunifier pauses saving. Close the app and back up the file before repairing it. The default paths are `%LOCALAPPDATA%\Lunifier3\desk.json` on Windows and `~/.config/lunifier3/desk.json` on Linux.
 
-- [**Windows x64 RC11**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.11) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC11 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
-- [**Ubuntu 24.04 and 26.04 RC11**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.11) — In the download folder, run `sudo apt install ./Lunifier-3-rc11-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
+- [**Windows x64 RC12**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.12) — Run setup using the same account and install scope as before. If you also installed RC4, uninstall the old **Lunifier 3.0 RC4** entry after checking that RC12 opens. It downloads the .NET 10 Desktop Runtime from Microsoft if needed. For offline use, extract the portable ZIP and open `Lunifier.exe`.
+- [**Ubuntu 24.04 and 26.04 RC12**](https://github.com/silviuk/Lunifier/releases/tag/v3.0.0-rc.12) — In the download folder, run `sudo apt install ./Lunifier-3-rc12-standard.deb` and launch `lunifier`. If you want to leave out the sync page, choose the nosync package instead. Install one edition. APT will remove the old preview or the other edition if present.
 
 ### GNOME Wayland
 

@@ -274,7 +274,7 @@ sealed partial class PanelView {
         body.Children.Add(ActionButton("Import 2.x layout and timing",Import));
         var about=new StackPanel{Spacing=5,HorizontalAlignment=HorizontalAlignment.Center,Margin=new Thickness(0,14,0,4)};
         about.Children.Add(Logo(54));
-        var version=Title("Lunifier 3.0 RC11",19);
+        var version=Title("Lunifier 3.0 RC12",19);
         version.HorizontalAlignment=HorizontalAlignment.Center;
         about.Children.Add(version);
         about.Children.Add(Label("Silviu Vlasceanu · MIT License"));

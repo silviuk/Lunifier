@@ -45,14 +45,14 @@ jobs:
           plutil -replace CFBundleIconFile -string Lunifier.icns "$app/Contents/Info.plist"
           codesign --force --options runtime --sign - "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          ditto -c -k --keepParent "$app" Lunifier-3.0.0-rc.11-macOS-universal.zip
+          ditto -c -k --keepParent "$app" Lunifier-3.0.0-rc.12-macOS-universal.zip
       - uses: actions/upload-artifact@v4
         with:
           name: macOS-universal
           path: src/apple/Lunifier-*-macOS-universal.zip
       - name: Check the packaged Release app in both appearances
         run: |
-          ditto -x -k Lunifier-3.0.0-rc.11-macOS-universal.zip installed
+          ditto -x -k Lunifier-3.0.0-rc.12-macOS-universal.zip installed
           codesign --verify --deep --strict installed/LunifierMac.app
           test "$(plutil -extract CFBundleIconFile raw installed/LunifierMac.app/Contents/Info.plist)" = Lunifier.icns
           for theme in Aqua DarkAqua; do
@@ -116,7 +116,7 @@ jobs:
       - name: Install and launch the framework-dependent preview
         shell: pwsh
         run: |
-          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.11
+          ./scripts/build_windows_installer.ps1 -Preview3 -InstallerOnly -version 3.0.0-rc.12
           ./tests/upgrade-windows.ps1
           $dest = "$env:RUNNER_TEMP\stable"
           # A private SDK with a valid host but no .NET 10 runtime must not shadow setup's runtime.
@@ -130,14 +130,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Windows-Setup
-          path: dist/Lunifier-Setup-3.0.0-rc.11.exe
+          path: dist/Lunifier-Setup-3.0.0-rc.12.exe
       - run: |
           python -m pip install Pillow
-          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.25.0 -SourceAppDir "$PWD/preview" -OutputName RC11.msix
+          ./scripts/build_msix.ps1 -Preview3 -Version 3.0.26.0 -SourceAppDir "$PWD/preview" -OutputName RC12.msix
       - uses: actions/upload-artifact@v4
         with:
           name: Unsigned-MSIX
-          path: dist/RC11.msix
+          path: dist/RC12.msix
   linux:
     if: "!contains(github.event.head_commit.message, '[apple only]') && !contains(github.event.head_commit.message, '[windows only]')"
     runs-on: ubuntu-24.04

@@ -23,7 +23,7 @@ public partial class App : Application
             if(!first){wake.Set();wake.Dispose();Exit();return;}
         }
 
-        window = new Window { Title = "Lunifier 3.0 RC11" };
+        window = new Window { Title = "Lunifier 3.0 RC12" };
         var area=Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id,Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
         double scale=Math.Max(1,GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(window))/96d);
         void SetMinimum(double dpiScale) {
@@ -91,6 +91,9 @@ sealed partial class PanelView
         if(Environment.GetCommandLineArgs().Contains("--check-tray"))await Desktop.CheckTray();
         if(EdgeDetector.AllowsInput(0,0,true) || EdgeDetector.AllowsInput(1,3,false) ||
            !EdgeDetector.AllowsInput(0,3,false) || !EdgeDetector.AllowsInput(2,2,false)) throw new Exception("Edge guard");
+        if(HidppEngine.BluetoothKey(1,"hid#a#first&0001#guid")!=HidppEngine.BluetoothKey(1,"hid#b#first&0002#guid") ||
+           HidppEngine.BluetoothKey(1,"hid#a#first&0001#guid")==HidppEngine.BluetoothKey(1,"hid#a#second&0001#guid"))
+            throw new Exception("Bluetooth instance grouping");
         int scans=0;
         var candidates=new LogitechDevice[] {
             new(){Path="receiver",Name="sleeping"},new(){Path="receiver",Name="awake",FeatureResolved=true},
@@ -155,6 +158,25 @@ sealed partial class PanelView
         written.Clear();
         await relay.Follow(2,"test",2);
         if(!written.SequenceEqual(new byte[]{1}))throw new Exception("Re-sent to source");
+        written.Clear();
+        int retries=0;
+        var late=new Logitech(new DeviceScan(()=>[keyboard,mouse]){
+            Verify=(d,ch,token)=>{
+                if(d==keyboard && retries++==0)return Task.FromResult("No response");
+                written.Add(d.DeviceIndex);
+                return Task.FromResult("Sent");
+            },
+            Probe=(d,known)=>Task.FromResult(known.SetEquals(new byte[]{1})?new[]{keyboard}:Array.Empty<LogitechDevice>())
+        },null);
+        await late.Send(2);
+        if(!late.AllSent || !written.SequenceEqual(new byte[]{1,2}))throw new Exception("Retry skipped or resent a device");
+        written.Clear();
+        var onlySource=new Logitech(new DeviceScan(()=>[keyboard]){
+            Verify=(d,ch,token)=>{written.Add(d.DeviceIndex);return Task.FromResult("Sent");},
+            Probe=(d,known)=>Task.FromResult(known.SetEquals(new byte[]{2})?new[]{mouse}:Array.Empty<LogitechDevice>())
+        },null);
+        await onlySource.Follow(2,"test",2);
+        if(!written.SequenceEqual(new byte[]{1}))throw new Exception("Skipped source receiver");
         available=false;
         if(!(await desk.Send(3)).Contains("No response") || desk.AllSent)throw new Exception("Missing keyboard reported as sent");
         if(Desktop.RequiresPause(0x2e0,0) || !Desktop.RequiresPause(0x7e,0) || !Desktop.RequiresPause(0x2b1,7))
@@ -390,7 +412,7 @@ sealed partial class PanelView
         body.Children.Add(Details("Rename channels",names));
 
         Card("Devices","\uE772");
-        connectionOptions=Details("Connection · Automatic",provider);
+        connectionOptions=Details("Connection · Automatic",provider,Label("Automatic switches all responding Logitech devices. Use the same channel numbers on each device."));
         body.Children.Add(connectionOptions);
         body.Children.Add(follow);
         body.Children.Add(Label("Use a supported device’s channel key to switch the others. Match channel numbers on each computer."));

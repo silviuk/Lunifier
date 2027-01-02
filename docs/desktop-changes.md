@@ -1,5 +1,13 @@
 # Desktop changes
 
+## Windows fixes in RC12
+
+**Automatic** sends the same channel request to every responding, compatible Logitech device. If two Bluetooth devices share a name, Windows now checks them separately. When a keyboard wakes up late, Lunifier checks its slot again before giving up. It avoids resending a switch that was already requested.
+
+If your mouse switches alone, check **This computer** on each dashboard and make sure the keyboard uses matching channel numbers. Under **Diagnostics**, look for the channel event and the result for each device. “Sent” means the command went out. Lunifier can’t verify arrival on another computer.
+
+The diagram and screen edges now follow your Windows accent. Labels use a lighter or darker shade for contrast.
+
 ## Thumb button in RC11
 
 Choose **Settings → Thumb button** to switch your mouse and keyboard together. Choose the same pair on each computer, or **1 → 2 → 3 → 1** for three computers. Set **This computer** to the channel you use here. Lunifier leaves the button alone if this computer is outside the cycle. Choose **Off** to stop listening.

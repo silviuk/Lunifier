@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI;
 using Windows.UI;
 using Windows.System;
+using Windows.UI.ViewManagement;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Storage.Streams;
@@ -32,7 +33,17 @@ sealed partial class PanelView {
     int activeTab;
     bool Dark=>Root.ActualTheme==ElementTheme.Dark;
     static SolidColorBrush Brush(uint rgb,byte alpha=255)=>new(Color.FromArgb(alpha,(byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));
-    SolidColorBrush Accent=>Brush(Dark ? 0xffb381u : 0x984400u);
+    readonly UISettings systemColors=new();
+    Color EdgeColor=>systemColors.GetColorValue(UIColorType.Accent);
+    SolidColorBrush Accent=>new(systemColors.GetColorValue(Dark?UIColorType.AccentLight2:UIColorType.AccentDark1));
+    SolidColorBrush Tint(byte opacity) {
+        var c=EdgeColor;
+        return new(Color.FromArgb(opacity,c.R,c.G,c.B));
+    }
+    void SystemColorsChanged(UISettings sender,object args) {
+        colorQueue?.TryEnqueue(()=>{if(!closed)Paint();});
+    }
+    Microsoft.UI.Dispatching.DispatcherQueue? colorQueue;
     SolidColorBrush Muted=>Brush(Dark ? 0xcacacau : 0x55555au);
     SolidColorBrush Stroke=>Brush(Dark ? 0xffffffu : 0x000000u,23);
     static FontIcon Icon(string glyph,int size=17)=>new(){Glyph=glyph,FontSize=size,FontFamily=new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets")};
@@ -79,6 +90,8 @@ sealed partial class PanelView {
             tip.Foreground=Muted;
             status.Foreground=Muted;
         });
+        colorQueue=Root.DispatcherQueue;
+        systemColors.ColorValuesChanged+=SystemColorsChanged;
         Root.ActualThemeChanged+=(_,_)=>Paint();
         Root.SizeChanged+=(_,_)=>Resize();
         channelGrid.SizeChanged+=(_,e)=>Arrange(channelGrid,e.NewSize.Width<365?1:3);
@@ -178,7 +191,7 @@ sealed partial class PanelView {
         for(int i=0;i<tabs.Count;i++) {
             var t=tabs[i];
             bool on=i==activeTab;
-            t.button.Background=on?Brush(0xff954d,Dark?(byte)32:(byte)48):new SolidColorBrush(Colors.Transparent);
+            t.button.Background=on?Tint(Dark?(byte)32:(byte)48):new SolidColorBrush(Colors.Transparent);
             t.mark.Background=on?Accent:null;
             t.icon.Foreground=t.text.Foreground=on?Accent:Muted;
             t.text.FontWeight=on?Microsoft.UI.Text.FontWeights.SemiBold:Microsoft.UI.Text.FontWeights.Normal;
@@ -253,7 +266,8 @@ sealed partial class PanelView {
         if(!IsLogitech || lines.Any(line=>!line.Contains(" · "))) {status.Text=message;return;}
         foreach(var line in lines){
             var parts=line.Split(" · ");
-            if(parts[^1] is "Ready" or "Sent")Lunifier.Windows.Core.AppLogger.LogDebug("Devices",line);
+            if(parts[^1]=="Sent")Lunifier.Windows.Core.AppLogger.Log("Devices",line);
+            else if(parts[^1]=="Ready")Lunifier.Windows.Core.AppLogger.LogDebug("Devices",line);
             if(parts[^1] is not ("Ready" or "Sent")){
                 Lunifier.Windows.Core.AppLogger.Log("Devices",line);
                 continue;
@@ -340,7 +354,7 @@ sealed partial class PanelView {
             bool local=i==home.SelectedIndex && IsLogitech;
             var t=tiles[i];
             t.icon.Foreground=local?Accent:Muted;
-            t.border.Background=local?Brush(0xff954d,Dark?(byte)27:(byte)38):new SolidColorBrush(Colors.Transparent);
+            t.border.Background=local?Tint(Dark?(byte)27:(byte)38):new SolidColorBrush(Colors.Transparent);
             t.border.BorderBrush=local?Accent:Stroke;
             t.label.Foreground=Brush(Dark?0xfafafau:0x202024u);
             t.detail.Foreground=local?Accent:Muted;

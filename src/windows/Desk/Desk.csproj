@@ -11,7 +11,7 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>3.0.0-rc.11</Version>
+    <Version>3.0.0-rc.12</Version>
     <AssemblyName>Lunifier</AssemblyName>
     <ApplicationIcon>../Lunifier.Windows/Resources/icon.ico</ApplicationIcon>
   </PropertyGroup>

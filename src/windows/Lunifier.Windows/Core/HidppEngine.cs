@@ -416,7 +416,6 @@ namespace Lunifier.Windows.Core
                 }
 
                 var found = new List<LogitechDevice>();
-                var seenNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
                 HidD_GetHidGuid(out var hidGuid);
                 var devInfoSet = SetupDiGetClassDevs(ref hidGuid, IntPtr.Zero, IntPtr.Zero, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
@@ -479,13 +478,12 @@ namespace Lunifier.Windows.Core
                     var paired = QueryReceiverPairedDevices(rx.LongPath, rx.ShortPath, rx.Pid, transport);
                     foreach (var pDev in paired)
                     {
-                        seenNames.Add(pDev.Name);
                         found.Add(pDev);
                     }
                 }
 
                 // Process direct Bluetooth candidates
-                var bluetoothGroups = bluetoothCandidates.GroupBy(c => (c.Pid, c.Name));
+                var bluetoothGroups = bluetoothCandidates.GroupBy(c => BluetoothKey(c.Pid,c.Path),StringComparer.OrdinalIgnoreCase);
                 foreach (var group in bluetoothGroups)
                 {
                     var transport = TransportType.Bluetooth;
@@ -502,35 +500,20 @@ namespace Lunifier.Windows.Core
                     var primary = sorted[0];
                     byte defaultFeat = primary.Name.ToLowerInvariant().Contains("master") ? (byte)0x08 : (byte)0x09;
 
-                    if (seenNames.Add(primary.Name))
+                    var dev = new LogitechDevice
                     {
-                        var dev = new LogitechDevice
-                        {
-                            Name = primary.Name,
-                            Path = primary.Path,
-                            Transport = transport,
-                            DeviceIndex = 0xFF,
-                            Vid = LogitechVid,
-                            Pid = primary.Pid,
-                            UsagePage = primary.UsagePage,
-                            Usage = primary.Usage,
-                            ChangeHostFeatureIndex = defaultFeat,
-                            AllPaths = sorted.Select(s => s.Path).Distinct().ToList()
-                        };
-                        found.Add(dev);
-                    }
-                    else
-                    {
-                        var existing = found.FirstOrDefault(d => string.Equals(d.Name, primary.Name, StringComparison.OrdinalIgnoreCase));
-                        if (existing != null && !existing.IsReceiver)
-                        {
-                            foreach (var s in sorted)
-                            {
-                                if (!existing.AllPaths.Contains(s.Path))
-                                    existing.AllPaths.Add(s.Path);
-                            }
-                        }
-                    }
+                        Name = primary.Name,
+                        Path = primary.Path,
+                        Transport = transport,
+                        DeviceIndex = 0xFF,
+                        Vid = LogitechVid,
+                        Pid = primary.Pid,
+                        UsagePage = primary.UsagePage,
+                        Usage = primary.Usage,
+                        ChangeHostFeatureIndex = defaultFeat,
+                        AllPaths = sorted.Select(s => s.Path).Distinct().ToList()
+                    };
+                    found.Add(dev);
                 }
 
                 // Restore any previously cached paired devices for discovered receivers so sleeping devices are never lost
@@ -566,6 +549,9 @@ namespace Lunifier.Windows.Core
             public string? ShortPath { get; set; }
             public string? LongPath { get; set; }
         }
+
+        // Collections on one device share an instance prefix. Product names are not unique.
+        internal static string BluetoothKey(ushort pid,string path) => $"{pid:X4}:{ExtractDongleKey(path)}";
 
         private static string ExtractDongleKey(string path)
         {
@@ -609,7 +595,6 @@ namespace Lunifier.Windows.Core
                 HidP_GetCaps(ppd, ref caps);
                 HidD_FreePreparsedData(ppd);
 
-                var pLower = path.ToLowerInvariant();
 
                 // Receiver endpoint classification
                 bool isReceiverPid = AllReceiverPids.Contains(attrs.ProductID);
@@ -626,11 +611,11 @@ namespace Lunifier.Windows.Core
                             receivers[dongleKey] = rx;
                         }
 
-                        if (caps.Usage == 0x0001 || caps.OutputReportByteLength == 7 || pLower.Contains("col01"))
+                        if (caps.InputReportByteLength==7 && caps.OutputReportByteLength==7)
                         {
                             rx.ShortPath = path;
                         }
-                        else if (caps.Usage == 0x0002 || caps.OutputReportByteLength == 20 || (pLower.Contains("col02") && !pLower.Contains("col03")))
+                        else if (caps.InputReportByteLength==20 && caps.OutputReportByteLength==20)
                         {
                             rx.LongPath = path;
                         }
@@ -638,7 +623,8 @@ namespace Lunifier.Windows.Core
                     return; // Never let standard keyboard/mouse collections of a receiver become bluetooth candidates
                 }
 
-                // Direct Bluetooth / USB endpoint classification
+                // Only control collections with a bidirectional long HID++ report can switch.
+                if(!isHidppPage || caps.InputReportByteLength!=20 || caps.OutputReportByteLength!=20)return;
                 var prodBuffer = new StringBuilder(256);
                 HidD_GetProductString(handle, prodBuffer, 256);
                 var prodName = prodBuffer.ToString().Trim();

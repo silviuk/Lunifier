@@ -509,7 +509,7 @@ struct DeskView: View {
                let mark = NSImage(contentsOf:url) {
                 Image(nsImage:mark).resizable().frame(width:64,height:64).accessibilityHidden(true)
             }
-            Text("Lunifier 3.0 RC11").font(.headline)
+            Text("Lunifier 3.0 RC12").font(.headline)
             Text("Silviu Vlasceanu · MIT License").foregroundStyle(.secondary)
             Link("Lunifier website", destination:URL(string:"https://silviuk.github.io/Lunifier/")!)
         }.frame(maxWidth:.infinity).padding(.vertical,10)

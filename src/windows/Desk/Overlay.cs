@@ -27,7 +27,7 @@ sealed partial class PanelView {
         paint.Add(()=>{
             frame.BorderBrush=Brush(Dark?0x77777fu:0x93939au);
             frame.Background=Brush(Dark?0x202023u:0xf5f5f7u);
-            foreach(var strip in segments.Values)strip.Background=Accent;
+            foreach(var strip in segments.Values)strip.Background=new Microsoft.UI.Xaml.Media.SolidColorBrush(EdgeColor);
             zoneHint.Foreground=Muted;
         });
         span.Header="Active length";
@@ -83,6 +83,10 @@ sealed partial class PanelView {
     [DllImport("user32")] static extern int ReleaseDC(nint hwnd,nint dc);
     [DllImport("gdi32")] static extern uint GetPixel(nint dc,int x,int y);
     void CheckStripColor() {
+        var expected=systemColors.GetColorValue(Windows.UI.ViewManagement.UIColorType.Accent);
+        if(segments.Values.Any(s=>s.Background is not Microsoft.UI.Xaml.Media.SolidColorBrush b || b.Color!=expected)
+           || StripColor!=(uint)(expected.R | expected.G<<8 | expected.B<<16))
+            throw new Exception("Windows accent mismatch");
         var bar=bars[1];
         var dc=GetDC(bar);
         try {
@@ -106,7 +110,7 @@ sealed partial class PanelView {
         return 0;
     }
     uint StripColor {
-        get { var c=Accent.Color; return (uint)(c.R | c.G<<8 | c.B<<16); }
+        get { var c=EdgeColor; return (uint)(c.R | c.G<<8 | c.B<<16); }
     }
     readonly List<nint> bars=new();
     readonly DispatcherTimer fade=new(){Interval=TimeSpan.FromSeconds(2)};

@@ -22,7 +22,13 @@ public partial class HidppEngine {
     };
 
     sealed class KeyWatch(FileStream port,Action<byte,int> press,CancellationToken cancel,bool follow,int thumb) {
-        readonly HashSet<byte> down=new();
+        readonly HashSet<byte> down=new(), incomplete=new();
+        readonly Dictionary<byte,string> lastStatus=new();
+        void Report(byte slot,string message) {
+            if(lastStatus.GetValueOrDefault(slot)==message || cancel.IsCancellationRequested)return;
+            lastStatus[slot]=message;
+            AppLogger.Log("Easy-Switch",(slot==255?"Bluetooth":$"Receiver slot {slot}")+" · "+message);
+        }
         readonly Dictionary<byte,(byte host,byte keys,int mask)> routes=new();
         readonly HashSet<(byte slot,byte keys,byte id)> owned=new();
 
@@ -64,23 +70,35 @@ public partial class HidppEngine {
             var host=await Ask(slot,0,0,24,20);
             if(host==null)return;
             if(host[4] is 0 or 255){routes.Remove(slot);return;}
+            // Some devices announce a host change without exposing programmable controls.
+            if(!routes.TryGetValue(slot,out var current) || current.host!=host[4]) {
+                routes[slot]=(host[4],0,0);
+                down.Remove(slot);
+            }
             var controls=await Ask(slot,0,0,27,4);
-            if(controls==null)return;
+            if(controls==null){Report(slot,"Listening for channel announcements. No key list received.");return;}
             byte keys=controls[4];
             if(keys==255)keys=0;
-            bool known=routes.TryGetValue(slot,out var old) && old.keys==keys && old.host==host[4];
+            bool known=routes.TryGetValue(slot,out var old) && !incomplete.Contains(slot) && old.keys==keys && old.host==host[4];
             int mask=known?old.mask:0;
             routes[slot]=(host[4],keys,mask);
-            if(keys==0)return;
+            if(keys==0){Report(slot,"Listening for channel announcements only.");return;}
             if(!known) {
                 var count=await Ask(slot,keys,0);
-                if(count==null || count[4]>96){routes.Remove(slot);return;}
+                if(count==null || count[4]>96){incomplete.Add(slot);return;}
+                incomplete.Remove(slot);
                 for(byte i=0;i<count[4];i++) {
                     var key=await Ask(slot,keys,1,i);
-                    if(key==null){routes.Remove(slot);return;}
+                    if(key==null) {
+                        incomplete.Add(slot);
+                        // Keep the host route live. Retry the control list on the next pass.
+                        if(mask==0){routes[slot]=(host[4],0,0);Report(slot,"Key list incomplete. Retrying.");return;}
+                        break;
+                    }
                     if(key[4]==0 && key[5] is >=209 and <=211 && (key[12]&4)!=0)
                         mask|=1<<(key[5]-209);
                     if(key[4]==0 && key[5]==208 && (key[8]&0xa0)==0x20)mask|=8;
+                    if((!follow || (mask&7)==7) && (thumb==0 || (mask&8)!=0))break;
                 }
                 routes[slot]=(host[4],keys,mask);
             }
@@ -94,13 +112,19 @@ public partial class HidppEngine {
                 }
             }
             if(!follow)return;
+            int active=0;
             for(byte id=209;id<=211;id++) {
                 if((mask & 1<<(id-209))==0)continue;
                 var state=await Ask(slot,keys,2,0,id);
-                if(state==null || state[4]!=0 || state[5]!=id || (state[9]&1)!=0 || (state[6]&5)!=0)continue;
+                if(state==null || state[4]!=0 || state[5]!=id)continue;
+                if((state[9]&1)!=0){active++;continue;}
+                if((state[6]&5)!=0)continue;
                 owned.Add((slot,keys,id));
-                await Ask(slot,keys,3,0,id,3);
+                var echo=await Ask(slot,keys,3,0,id,3);
+                if(echo!=null && echo[4]==0 && echo[5]==id && (echo[9]&1)!=0)active++;
             }
+            Report(slot,(mask&7)==0 ? "No channel keys reported. Listening for announcements." :
+                $"Channel keys reporting · {active} of 3"+(active==0?" · Check other mouse or keyboard software.":""));
         }
 
         public async Task Listen(byte[] slots) {
@@ -108,7 +132,7 @@ public partial class HidppEngine {
                 while(true) {
                     foreach(var slot in slots)await Arm(slot);
                     using var wait=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-                    wait.CancelAfter(routes.Count>0?15000:4000);
+                    wait.CancelAfter(routes.Count>0 && incomplete.Count==0?15000:4000);
                     try {while(true)await Read(wait.Token);}
                     catch(OperationCanceledException) when(!cancel.IsCancellationRequested) {}
                 }
@@ -128,9 +152,12 @@ public partial class HidppEngine {
         var d=group[0];
         using var handle=CreateFile(d.Path,GENERIC_READ | GENERIC_WRITE,FILE_SHARE_READ | FILE_SHARE_WRITE,
             IntPtr.Zero,OPEN_EXISTING,FILE_FLAG_OVERLAPPED,IntPtr.Zero);
-        if(handle.IsInvalid || !ValidEndpoint(handle,d))return;
+        if(handle.IsInvalid || !ValidEndpoint(handle,d))
+            throw new IOException($"Cannot open {d.Transport} for Easy-Switch. Check access and reconnect the device.");
         await using var port=new FileStream(handle,FileAccess.ReadWrite,1,true);
-        await new KeyWatch(port,press,cancel,follow,thumb).Listen(d.IsReceiver ? [1,2,3,4,5,6] : [(byte)255]);
+        byte[] slots=d.IsReceiver ? group.Select(item=>item.DeviceIndex).Concat(new byte[]{1,2,3,4,5,6})
+            .Where(slot=>slot is >=1 and <=6).Distinct().ToArray() : [255];
+        await new KeyWatch(port,press,cancel,follow,thumb).Listen(slots);
     }
 }
 }
@@ -165,7 +192,13 @@ sealed partial class PanelView {
             var readers=new Dictionary<string,Task>(StringComparer.OrdinalIgnoreCase);
             try {
                 while(!token.IsCancellationRequested) {
-                    var devices=await scanDevices.Get(false).WaitAsync(token);
+                    LogitechDevice[] devices;
+                    try { devices=await scanDevices.Get(false).WaitAsync(token); }
+                    catch(Exception ex) when(!token.IsCancellationRequested) {
+                        AppLogger.Log("Easy-Switch","Discovery failed. Retrying. "+ex.Message);
+                        await Task.Delay(5000,token);
+                        continue;
+                    }
                     foreach(var group in devices.Where(backend.Accepts).GroupBy(d=>d.Path,StringComparer.OrdinalIgnoreCase)) {
                         if(readers.TryGetValue(group.Key,out var task) && !task.IsCompleted)continue;
                         var devicesOnPath=group.ToArray();
@@ -184,8 +217,17 @@ sealed partial class PanelView {
             await HidppEngine.WatchKeys(devices,(slot,target)=>{
                 long received=Environment.TickCount64;
                 Root.DispatcherQueue.TryEnqueue(async ()=>{
-                    if(token.IsCancellationRequested || closed || busy || prompt ||
-                       received<quietUntil || Environment.TickCount64-received>750 || target==home.SelectedIndex+1)return;
+                    if(token.IsCancellationRequested || closed)return;
+                    string action=target==-1?"Thumb button":$"Channel {target}";
+                    if(target==home.SelectedIndex+1) {
+                        AppLogger.Log("Easy-Switch",action+" ignored. Check This computer on the dashboard.");
+                        return;
+                    }
+                    if(busy || prompt || received<quietUntil || Environment.TickCount64-received>750) {
+                        AppLogger.Log("Easy-Switch",action+" ignored during another operation or cooldown.");
+                        return;
+                    }
+                    AppLogger.Log("Easy-Switch",action+" received. Switching matching devices.");
                     quietUntil=received+1200;
                     var backend=(Logitech)Backend();
                     keepResult=true;
@@ -193,7 +235,7 @@ sealed partial class PanelView {
                 });
             },token,listenKeys,destination);
         } catch(OperationCanceledException) {}
-          catch(Exception e) {AppLogger.LogDebug("Easy-Switch",e.Message);}
+          catch(Exception e) {AppLogger.Log("Easy-Switch",e.Message);}
     }
 }
 }

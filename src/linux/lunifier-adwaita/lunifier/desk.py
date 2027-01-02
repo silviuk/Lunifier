@@ -1,4 +1,4 @@
-"""Lunifier 3.0 RC11. Start with python3 -m lunifier.desk."""
+"""Lunifier 3.0 RC12. Start with python3 -m lunifier.desk."""
 import json
 import sys
 import os
@@ -83,7 +83,7 @@ class Page(Gtk.ScrolledWindow):
 
 class Desk(Adw.ApplicationWindow, Advanced):
     def __init__(self, app):
-        super().__init__(application=app, title="Lunifier 3.0 RC11", default_width=940, default_height=760)
+        super().__init__(application=app, title="Lunifier 3.0 RC12", default_width=940, default_height=760)
         self.loading = True
         self.wayland = bool(os.getenv("WAYLAND_DISPLAY"))
         self.bridge = None

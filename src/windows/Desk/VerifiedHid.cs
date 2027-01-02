@@ -100,19 +100,29 @@ public partial class HidppEngine
             request[3]=0x0d;
             request[4]=0x18;
             request[5]=0x14;
-            await port.WriteAsync(request,deadline.Token);
             var reply = new byte[20];
-            while (true) {
-                int n = await port.ReadAsync(reply,deadline.Token);
-                if (n==0) return "Disconnected";
-                if (Matches(reply,n,device.DeviceIndex)) break;
+            // Retry only discovery. Never repeat a channel command whose write may have succeeded.
+            for(int attempt=0;;attempt++) {
+                using var probe=CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
+                if(channel.HasValue && attempt==0)probe.CancelAfter(170);
+                await port.WriteAsync(request,deadline.Token);
+                try {
+                    while(true) {
+                        int n=await port.ReadAsync(reply,probe.Token);
+                        if(n==0)return "Disconnected";
+                        if(Matches(reply,n,device.DeviceIndex))break;
+                    }
+                    break;
+                } catch(OperationCanceledException) when(!deadline.IsCancellationRequested && attempt==0 && channel.HasValue) {}
             }
             if (channel is null) return await HostInfo(port,device.DeviceIndex,reply[4],token);
             request[2]=reply[4];
             request[3]=0x1d;
             request[4]=(byte)(channel.Value-1);
             request[5]=0;
-            await port.WriteAsync(request,deadline.Token);
+            deadline.CancelAfter(250);
+            try { await port.WriteAsync(request,deadline.Token); }
+            catch(OperationCanceledException) when(!token.IsCancellationRequested) { return "Switch unconfirmed"; }
             return "Sent";
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return "No response"; }
