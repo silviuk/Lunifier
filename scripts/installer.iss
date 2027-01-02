@@ -3,7 +3,7 @@
 #define MyAppName "Lunifier"
 #endif
 #ifndef MyAppVersion
-#define MyAppVersion "2.2.5"
+#define MyAppVersion "2.2.6"
 #endif
 #define MyAppPublisher "silviuk"
 #define MyAppURL "https://github.com/silviuk/Lunifier"
@@ -47,6 +47,10 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+ConfirmUninstall=Uninstall %1?%n%nChoose Exit from the Lunifier tray menu first. Closing the window keeps the app running.%n%nNext you can choose whether to keep your settings.
+UninstalledAll=%1 uninstall finished.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "startupicon"; Description: "Start Lunifier automatically when Windows starts"; GroupDescription: "Windows Integration:"
@@ -66,6 +70,8 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChang
 [Code]
 var
   DownloadPage: TDownloadWizardPage;
+
+#include "uninstall.iss"
 
 function HasFramework(const Root, Framework, LibraryName: String): Boolean;
 var
